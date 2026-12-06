@@ -515,6 +515,27 @@
       cloudSyncTimer = setInterval(pullCloudState, 2500);
     }
 
+    function openNativeSms(rawPhone, bodyText) {
+      const clean = String(rawPhone || '').replace(/[^0-9+]/g, '');
+      if (!clean || clean.length < 8) return false;
+      const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+      const sep = isIOS ? '&' : '?';
+      window.location.href = `sms:${clean}${sep}body=${encodeURIComponent(bodyText || '')}`;
+      return true;
+    }
+    function openNativeCall(rawPhone) {
+      const clean = String(rawPhone || '').replace(/[^0-9+]/g, '');
+      if (!clean || clean.length < 8) return false;
+      window.location.href = `tel:${clean}`;
+      return true;
+    }
+    function lookupResidentPhoneByPlate(plate) {
+      const norm = formatKoreanPlate(plate || '');
+      if (!norm) return '';
+      const hit = (state.pendingApprovals || []).find(a => formatKoreanPlate(a.plate) === norm && a.phone && !String(a.phone).includes('*'));
+      return hit ? hit.phone : '';
+    }
+
     function saveState() {
       try { const { blueprintBg, ...persistable } = state; localStorage.setItem(STORAGE_KEY, JSON.stringify(persistable)); } catch (e) {}
       pushCloudState();
@@ -2418,7 +2439,7 @@
                 <h3 class="text-[15px] font-bold text-[#191F28]">입주민 가입 승인 · 수신확인 테스트</h3>
                 <p class="text-[12px] text-[#8B95A1]">서면 차량관리대장 대조 후 테스트 문자 수신확인까지 검증</p>
               </div>
-              <span class="px-2 py-0.5 rounded-full bg-[#EEF5FF] text-[#1B64DA] text-[11.5px] font-semibold">명부 ${state.residentRegistry.length}대</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-[#EEF5FF] text-[#1B64DA] text-[11.5px] font-bold whitespace-nowrap shrink-0">명부 ${state.residentRegistry.length}대</span>
             </div>
             <div class="divide-y divide-[#F2F4F6]">
               ${state.pendingApprovals.map(ap => `
@@ -2446,8 +2467,10 @@
                         class="flex-1 h-9 rounded-[10px] bg-[#191F28] text-white text-[12px] font-semibold">안내문자 테스트 발송</button>
                     ` : ''}
                     ${ap.status === 'test_sent' ? `
+                      <button type="button" data-action="admin-send-test" data-apid="${ap.id}"
+                        class="h-9 px-3 rounded-[10px] bg-[#EEF5FF] text-[#1B64DA] text-[12px] font-bold shrink-0">문자 발송</button>
                       <button type="button" data-action="admin-sim-confirm" data-apid="${ap.id}"
-                        class="flex-1 h-9 rounded-[10px] bg-[#ECFDF3] text-[#067647] text-[12px] font-semibold">입주민 수신확인 회신 (체험)</button>
+                        class="flex-1 h-9 rounded-[10px] bg-[#ECFDF3] text-[#067647] text-[12px] font-bold">수신확인 완료 처리</button>
                     ` : ''}
                     ${ap.status === 'confirmed' ? `
                       <div class="w-full px-3 py-1.5 rounded-[10px] bg-[#ECFDF3] text-[#067647] text-[12px] font-semibold">
@@ -4034,7 +4057,19 @@
         const body = txtEl ? txtEl.value.trim() : '';
         const selMethods = Array.isArray(state.sendMethods) && state.sendMethods.length ? state.sendMethods : ['kakao'];
         const methodObj = { label: formatChannels(selMethods) };
+        const resolvedPhone = (mPhoneEl && mPhoneEl.value.trim()) || lookupResidentPhoneByPlate(btn.dataset.plate || state.manualPlate);
+        if (selMethods.length === 1 && selMethods[0] === 'phone') {
+          if (openNativeCall(resolvedPhone)) {
+            showToast(`${targetPlate || '상대 차주'} 전화 앱을 연결합니다.`);
+          } else {
+            showToast('등록된 연락처가 없습니다. 연락처를 직접 입력해 주세요.');
+          }
+          return;
+        }
         if (body) {
+          if (selMethods.includes('sms') && resolvedPhone) {
+            openNativeSms(resolvedPhone, body);
+          }
           state.alerts.unshift({
             id: String(Date.now()), spotId: btn.dataset.spot, targetPlate: targetPlate || '직접 입력 차량',
             methodLabel: methodObj.label, body, time: nowHHMM(), readAt: null
@@ -4226,7 +4261,11 @@
           ap.status = 'test_sent';
           ap.testSentAt = nowHHMM();
           saveState(); render();
-          showToast(`${ap.plate} 차주에게 테스트 안내문자를 보냈어요. 수신확인을 기다립니다.`);
+          const smsBody = `[죽전역 에일린의뜰 주차장의뜰]\n${ap.dong} ${ap.ho} (${ap.plate}) 입주민 가입 승인이 완료되었습니다.\n정상 수신 확인을 위해 본 문자에 '확인'이라고 회신해 주세요.`;
+          const opened = openNativeSms(ap.phone, smsBody);
+          showToast(opened
+            ? `${ap.plate} 차주 문자 앱을 열었어요. 전송 버튼을 눌러 발송해 주세요!`
+            : `${ap.plate} 차주의 유효한 휴대폰 번호가 없어 상태만 변경했어요.`);
         }
       } else if (act === 'admin-sim-confirm') {
         const ap = state.pendingApprovals.find(x => x.id === btn.dataset.apid);
