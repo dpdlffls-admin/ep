@@ -197,18 +197,19 @@
       { id: '09:30', label: '오전 중', short: '오전', mins: 570 }
     ];
 
+    // Official 죽전역 에일린의뜰 site-plan coordinates (verified against 단지배치도)
     const BUILDINGS = [
-      { dong: '109동', x: 245, y: 36,  w: 76, h: 34 },
-      { dong: '111동', x: 42,  y: 144, w: 76, h: 34 },
-      { dong: '108동', x: 268, y: 164, w: 76, h: 34 },
-      { dong: '106동', x: 498, y: 164, w: 76, h: 34 },
+      { dong: '109동', x: 240, y: 36,  w: 76, h: 34 },
+      { dong: '111동', x: 166, y: 146, w: 76, h: 34 },
+      { dong: '108동', x: 306, y: 164, w: 76, h: 34 },
+      { dong: '106동', x: 510, y: 164, w: 76, h: 34 },
       { dong: '104동', x: 724, y: 164, w: 76, h: 34 },
-      { dong: '102동', x: 944, y: 164, w: 76, h: 34 },
-      { dong: '110동', x: 76,  y: 530, w: 76, h: 34 },
-      { dong: '107동', x: 294, y: 530, w: 76, h: 34 },
-      { dong: '105동', x: 522, y: 530, w: 76, h: 34 },
-      { dong: '103동', x: 744, y: 530, w: 76, h: 34 },
-      { dong: '101동', x: 948, y: 530, w: 76, h: 34 }
+      { dong: '102동', x: 936, y: 164, w: 76, h: 34 },
+      { dong: '110동', x: 120, y: 528, w: 76, h: 34 },
+      { dong: '107동', x: 312, y: 528, w: 76, h: 34 },
+      { dong: '105동', x: 516, y: 528, w: 76, h: 34 },
+      { dong: '103동', x: 726, y: 528, w: 76, h: 34 },
+      { dong: '101동', x: 936, y: 528, w: 76, h: 34 }
     ];
 
     // Real photo-verified B1 & B2 pillar progression + red SOS emergency pillars
@@ -329,7 +330,7 @@
     const CONTACT_CHANNELS = [
       { id: 'phone', label: '전화' },
       { id: 'sms', label: '문자' },
-      { id: 'kakao', label: '카톡' },
+      { id: 'kakao', label: '카톡(준비중)' },
       { id: 'app', label: '앱 알림' }
     ];
     function formatChannels(arr) {
@@ -401,6 +402,7 @@
       blueprintOpacity: 0.72,
       searchQuery: '',
       residentRegistry: [],
+      residentProfiles: {},
       pendingApprovals: [],
       resident: {
         dong: '',
@@ -446,6 +448,9 @@
       const u = (state.cloudSyncUrl || DEFAULT_CLOUD_SYNC_URL || '').trim().replace(/\/+$/, '');
       return u && u.startsWith('https://') ? u : '';
     }
+    function computeCloudHash(d) {
+      return JSON.stringify(d.spots || []) + '|' + JSON.stringify(d.alerts || []) + '|' + JSON.stringify(d.pendingApprovals || []) + '|' + JSON.stringify(d.residentRegistry || []) + '|' + JSON.stringify(d.residentProfiles || {});
+    }
     async function pushCloudState() {
       const base = getCloudDbUrl();
       if (!base) return;
@@ -455,6 +460,7 @@
           alerts: state.alerts,
           pendingApprovals: state.pendingApprovals || [],
           residentRegistry: state.residentRegistry || [],
+          residentProfiles: state.residentProfiles || {},
           opPolicy: state.opPolicy,
           extPolicy: state.extPolicy,
           adminMinContactMethods: state.adminMinContactMethods,
@@ -462,7 +468,7 @@
           updatedAt: Date.now()
         };
         const bodyStr = JSON.stringify(shared);
-        lastCloudSyncHash = bodyStr;
+        lastCloudSyncHash = computeCloudHash(shared);
         await fetch(`${base}/eileen_parking_prod_v1.json`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
@@ -486,11 +492,62 @@
           if (s.innerCar) s.innerCar.isMine = !!(myPlate && s.innerCar.plate === myPlate);
           if (s.outerCar) s.outerCar.isMine = !!(myPlate && s.outerCar.plate === myPlate);
         });
-        const newHash = JSON.stringify(data.spots) + JSON.stringify(data.alerts || []) + JSON.stringify(data.pendingApprovals || []) + JSON.stringify(data.residentRegistry || []);
+        const newHash = computeCloudHash(data);
         if (newHash !== lastCloudSyncHash) {
           lastCloudSyncHash = newHash;
           state.spots = data.spots;
-          if (Array.isArray(data.alerts)) state.alerts = data.alerts;
+          if (data.residentProfiles && typeof data.residentProfiles === 'object') {
+            state.residentProfiles = { ...(state.residentProfiles || {}), ...data.residentProfiles };
+          }
+          if (Array.isArray(data.alerts)) {
+            const myNormPlate = formatKoreanPlate(state.resident && state.resident.plate);
+            const seenIds = new Set((state.notifications || []).map(n => n.alertId).filter(Boolean));
+            const trashedIds = new Set((state.notifTrash || []).map(n => n.alertId).filter(Boolean));
+            let gotNewIncoming = false;
+            data.alerts.forEach(al => {
+              const tNorm = formatKoreanPlate(String(al.targetPlate || '').replace(/\s*\(수기\)$/, ''));
+              const sNorm = formatKoreanPlate(al.senderPlate || '');
+              if (myNormPlate && tNorm === myNormPlate && sNorm !== myNormPlate && !seenIds.has(al.id) && !trashedIds.has(al.id)) {
+                state.notifications = state.notifications || [];
+                if (al.kind === 'clear_confirm_req') {
+                  state.notifications.unshift({
+                    id: 'NT-CLR-' + al.id,
+                    cat: 'in',
+                    kind: 'clear_confirm_req',
+                    spotId: al.spotId,
+                    pos: al.pos,
+                    targetPlate: al.targetPlate,
+                    title: '차량 비우기 확인 요청',
+                    body: al.body,
+                    meta: al.spotLabel || '주차장의뜰 현장 정정',
+                    time: al.time || nowDateTimeLabel(),
+                    unread: true,
+                    clearState: 'pending',
+                    alertId: al.id
+                  });
+                } else {
+                  state.notifications.unshift({
+                    id: 'NT-IN-' + al.id,
+                    cat: 'in',
+                    title: al.methodLabel ? `${al.methodLabel}${al.senderPlate ? ' · ' + al.senderPlate : ''}` : `${al.senderPlate ? al.senderPlate + ' ' : ''}새 메시지 도착`,
+                    body: al.body || al.text || '새 메시지가 도착했습니다.',
+                    meta: al.spotLabel || '주차장의뜰 실시간 알림',
+                    time: al.time || nowDateTimeLabel(),
+                    unread: true,
+                    alertId: al.id
+                  });
+                }
+                gotNewIncoming = true;
+              }
+            });
+            state.alerts = data.alerts;
+            if (gotNewIncoming) {
+              showToast('📩 새 메시지가 도착했습니다! 우측 종(🔔) 알림센터에서 확인해 주세요.');
+              if ('Notification' in window && Notification.permission === 'granted') {
+                try { new Notification('주차장의뜰 · 새 메시지 도착', { body: '알림센터에서 메시지를 확인해 주세요.' }); } catch (e) {}
+              }
+            }
+          }
           if (Array.isArray(data.pendingApprovals)) state.pendingApprovals = data.pendingApprovals;
           if (Array.isArray(data.residentRegistry)) state.residentRegistry = data.residentRegistry;
           if (data.opPolicy) state.opPolicy = { ...state.opPolicy, ...data.opPolicy };
@@ -529,14 +586,41 @@
       window.location.href = `tel:${clean}`;
       return true;
     }
+    function syncMyProfileToCloudMap() {
+      const p = formatKoreanPlate(state.resident && state.resident.plate);
+      if (!p) return;
+      state.residentProfiles = state.residentProfiles || {};
+      state.residentProfiles[p] = {
+        dong: state.resident.dong || '',
+        ho: state.resident.ho || '',
+        phone: state.resident.phone || '',
+        contactMethods: Array.isArray(state.resident.contactMethods) && state.resident.contactMethods.length ? [...state.resident.contactMethods] : ['kakao', 'app']
+      };
+      // Also update any currently parked spot owned by me
+      (state.spots || []).forEach(s => {
+        if (s.innerCar && formatKoreanPlate(s.innerCar.plate) === p) s.innerCar.contactMethods = [...state.residentProfiles[p].contactMethods];
+        if (s.outerCar && formatKoreanPlate(s.outerCar.plate) === p) s.outerCar.contactMethods = [...state.residentProfiles[p].contactMethods];
+      });
+    }
+    function getResidentMethodsByPlate(plate, fallback = ['kakao', 'app']) {
+      const p = formatKoreanPlate(plate || '');
+      if (p && state.residentProfiles && state.residentProfiles[p] && Array.isArray(state.residentProfiles[p].contactMethods) && state.residentProfiles[p].contactMethods.length) {
+        return state.residentProfiles[p].contactMethods;
+      }
+      return fallback;
+    }
     function lookupResidentPhoneByPlate(plate) {
       const norm = formatKoreanPlate(plate || '');
       if (!norm) return '';
+      if (state.residentProfiles && state.residentProfiles[norm] && state.residentProfiles[norm].phone) {
+        return state.residentProfiles[norm].phone;
+      }
       const hit = (state.pendingApprovals || []).find(a => formatKoreanPlate(a.plate) === norm && a.phone && !String(a.phone).includes('*'));
       return hit ? hit.phone : '';
     }
 
     function saveState() {
+      syncMyProfileToCloudMap();
       try { const { blueprintBg, ...persistable } = state; localStorage.setItem(STORAGE_KEY, JSON.stringify(persistable)); } catch (e) {}
       pushCloudState();
     }
@@ -781,14 +865,14 @@
                           <button type="button" data-action="restore-notif" data-nid="${n.id}" class="px-2.5 h-7 rounded-full bg-[#EBF9F0] text-[#168A3E] text-[11px] font-bold">복원</button>
                           <button type="button" data-action="purge-notif" data-nid="${n.id}" class="px-2.5 h-7 rounded-full bg-[#FEF3F2] text-[#B42318] text-[11px] font-bold">영구삭제</button>
                         </div>
-                      ` : linkedAlert ? `
+                      ` : linkedAlert && n.kind !== 'clear_confirm_req' ? `
                         <div class="flex items-center justify-between pt-1">
                           <span class="text-[11.5px] font-bold ${linkedAlert.readAt ? 'text-[#067647]' : 'text-[#D92D20]'}">
-                            ${linkedAlert.readAt ? `상대방 확인 완료 (${linkedAlert.readAt})` : '상대방 확인 대기 중'}
+                            ${linkedAlert.readAt ? `확인 완료 (${linkedAlert.readAt})` : (n.cat === 'in' ? '확인이 필요합니다' : '상대방 확인 대기 중')}
                           </span>
-                          ${!linkedAlert.readAt ? `
+                          ${!linkedAlert.readAt && n.cat === 'in' ? `
                             <button type="button" data-action="sim-reply-confirm" data-alert-id="${linkedAlert.id}" data-from-notif="1"
-                              class="px-2.5 h-7 rounded-full bg-[#168A3E] text-white text-[11px] font-bold">상대 확인 체험</button>
+                              class="px-3 h-7 rounded-full bg-[#168A3E] text-white text-[11.5px] font-bold">✓ 확인했어요</button>
                           ` : ''}
                         </div>
                       ` : ''}
@@ -809,10 +893,11 @@
         id: 'AL-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
         spotId: spot.id,
         spotLabel: spot.label,
+        senderPlate: state.resident ? state.resident.plate : '',
         targetPlate,
         methodLabel: kindLabel,
         body,
-        time: nowHHMM(),
+        time: nowDateTimeLabel(),
         readAt: null,
         mustConfirm: !!(state.opPolicy && state.opPolicy.requireConfirmBtn),
         isIncoming
@@ -1018,9 +1103,22 @@
         <text x="415" y="247" text-anchor="middle" font-size="10" font-weight="800" fill="#64748B" letter-spacing="0.08em">주행 통로</text>
         <text x="415" y="405" text-anchor="middle" font-size="10" font-weight="800" fill="#64748B" letter-spacing="0.08em">주행 통로</text>
 
-        <!-- Clean GATE-3 Entrance & Exit -->
+        <!-- Verified 3 Underground Garage Entrances from Official Site Plan (GATE-1, GATE-2, GATE-3) -->
         ${state.floor === 'B1' ? `
           <g>
+            <!-- GATE-1 (남서측 110동 방면) -->
+            <rect x="26" y="476" width="84" height="38" rx="10" fill="#334155" stroke="#1E293B" stroke-width="1.3" />
+            <rect x="26" y="476" width="5" height="38" rx="2.5" fill="#1FA84F" />
+            <text x="70" y="493" text-anchor="middle" font-size="9.5" font-weight="800" fill="#FFFFFF">GATE-1 입출구</text>
+            <text x="70" y="506" text-anchor="middle" font-size="8" font-weight="600" fill="#CBD5E1">110동 방면</text>
+
+            <!-- GATE-2 (남측 중앙 107·105동 사이) -->
+            <rect x="406" y="576" width="102" height="36" rx="10" fill="#334155" stroke="#1E293B" stroke-width="1.3" />
+            <rect x="406" y="576" width="5" height="36" rx="2.5" fill="#1FA84F" />
+            <text x="459" y="592" text-anchor="middle" font-size="9.5" font-weight="800" fill="#FFFFFF">▲ GATE-2 입출구</text>
+            <text x="459" y="605" text-anchor="middle" font-size="8" font-weight="600" fill="#CBD5E1">105·107동 사이</text>
+
+            <!-- GATE-3 (동측 101·102동 방면) -->
             <rect x="1008" y="376" width="112" height="46" rx="12" fill="#334155" stroke="#1E293B" stroke-width="1.5" />
             <rect x="1008" y="376" width="6" height="46" rx="3" fill="#1FA84F" />
             <text x="1067" y="396" text-anchor="middle" font-size="11" font-weight="800" fill="#FFFFFF">◀ GATE-3 입출구 ▶</text>
@@ -1262,8 +1360,12 @@
               ${renderMapSvg(floorSpots)}
             </div>
             ${state.userRole === 'guest' ? `
-              <div class="absolute top-3 right-3 z-10">
-                <span class="px-2.5 py-1 rounded-full bg-[#F4F3FF] border border-[#DDD6FE] text-[#5925DC] text-[11px] font-bold shadow-sm">방문객 임시 이용</span>
+              <div class="absolute top-3 left-3 right-3 z-10 flex justify-center">
+                <button type="button" data-action="exit-guest-mode"
+                  class="px-3.5 py-1.5 rounded-full bg-[#191F28]/90 hover:bg-[#191F28] text-white text-[12px] font-bold shadow-md inline-flex items-center gap-1.5 backdrop-blur-xs transition">
+                  <span class="w-2 h-2 rounded-full bg-[#A78BFA]"></span>
+                  <span>방문객 둘러보기 중 · <strong class="text-[#FEE500]">입주민 인증으로 돌아가기 ›</strong></span>
+                </button>
               </div>
             ` : ''}
           </div>
@@ -1779,7 +1881,7 @@
                 <div class="flex items-center justify-between gap-2 px-1 pt-0.5">
                   <span class="text-[11.5px] font-semibold text-[#4E5968]">상대 설정 자동 발송</span>
                   <div class="flex items-center gap-1 flex-wrap justify-end">
-                    ${(pairedCar.contactMethods || ['kakao', 'app']).map(ch => {
+                    ${(getResidentMethodsByPlate(pairedCar.plate, pairedCar.contactMethods || ['kakao', 'app'])).map(ch => {
                       const c = CONTACT_CHANNELS.find(x => x.id === ch);
                       return `<span class="px-2 py-0.5 rounded-full bg-[#EBF9F0] text-[#168A3E] text-[11px] font-bold">${c ? c.label : ch}</span>`;
                     }).join('')}
@@ -1840,7 +1942,7 @@
 
           <button type="button" data-action="send-composed-msg" data-spot="${s.id}" data-plate="${pairedCar ? pairedCar.plate : ''}"
             class="t-btn w-full rounded-[15px] bg-[#3182F6] hover:bg-[#1B64DA] text-white font-semibold transition">
-            ${(!useManual && pairedCar && !pairedCar.isExternal) ? formatChannels(pairedCar.contactMethods || ['kakao', 'sms']) + ' 자동 발송' : formatChannels(state.sendMethods || ['kakao']) + ' 보내기'}
+            ${(!useManual && pairedCar && !pairedCar.isExternal) ? formatChannels(getResidentMethodsByPlate(pairedCar.plate, getResidentMethodsByPlate(pairedCar.plate, pairedCar.contactMethods || ['kakao', 'app']))) + ' 자동 발송' : formatChannels(state.sendMethods || ['kakao']) + ' 보내기'}
           </button>
 
           ${latestAlert ? `
@@ -1961,7 +2063,7 @@
 
             ${(() => {
               const isRegAuto = (!useManual && partner && !partner.isExternal);
-              const activeChs = isRegAuto ? (partner.contactMethods || ['kakao', 'app']) : (state.sendMethods || ['kakao']);
+              const activeChs = isRegAuto ? (getResidentMethodsByPlate(partner.plate, partner.contactMethods || ['kakao', 'app'])) : (state.sendMethods || ['kakao']);
               const isPhoneOnly = (activeChs.length === 1 && activeChs[0] === 'phone');
               return `
                 ${isRegAuto ? `
@@ -2439,7 +2541,13 @@
                 <h3 class="text-[15px] font-bold text-[#191F28]">입주민 가입 승인 · 수신확인 테스트</h3>
                 <p class="text-[12px] text-[#8B95A1]">서면 차량관리대장 대조 후 테스트 문자 수신확인까지 검증</p>
               </div>
-              <span class="px-2.5 py-0.5 rounded-full bg-[#EEF5FF] text-[#1B64DA] text-[11.5px] font-bold whitespace-nowrap shrink-0">명부 ${state.residentRegistry.length}대</span>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <span class="px-2.5 py-0.5 rounded-full bg-[#EEF5FF] text-[#1B64DA] text-[11.5px] font-bold whitespace-nowrap">명부 ${state.residentRegistry.length}대</span>
+                <button type="button" data-action="admin-export-residents-csv"
+                  class="px-2.5 h-7 rounded-full bg-[#168A3E] hover:bg-[#127333] text-white text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap transition">
+                  <i data-lucide="download" class="w-3 h-3"></i>엑셀
+                </button>
+              </div>
             </div>
             <div class="divide-y divide-[#F2F4F6]">
               ${state.pendingApprovals.map(ap => `
@@ -3686,6 +3794,42 @@
           document.body.appendChild(a); a.click(); a.remove();
           showToast('기둥 QR 이미지를 저장했어요.');
         }
+      } else if (act === 'admin-export-residents-csv') {
+        const rows = state.pendingApprovals || [];
+        const statusMap = {
+          pending: '승인 대기',
+          approved_wait_test: '승인 완료',
+          test_sent: '문자 발송(회신 대기)',
+          confirmed: '수신확인 완료'
+        };
+        const esc = (v) => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
+        const header = ['동', '호수', '차량번호', '연락처', '승인상태', '가입일시', '수신확인시각', '비고'];
+        const lines = [header.map(esc).join(',')];
+        rows.forEach(ap => {
+          lines.push([
+            ap.dong || '',
+            ap.ho || '',
+            ap.plate || '',
+            ap.phone || '',
+            statusMap[ap.status] || ap.status || '',
+            ap.joinedAt || '-',
+            ap.confirmedAt || '-',
+            ap.note || (ap.ledgerMatch ? '서면 대장 일치' : '확인 필요')
+          ].map(esc).join(','));
+        });
+        const csvContent = '\uFEFF' + lines.join('\r\n');
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        const d = new Date();
+        const ymd = `${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}`;
+        a.href = url;
+        a.download = `죽전역에일린의뜰_입주민명부_${ymd}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast(`입주민 명부(${rows.length}건) 엑셀 파일을 다운로드했어요.`);
       } else if (act === 'admin-export-json') {
         const exportObj = { complexName: state.complexName, officePhone: state.officePhone, complexInviteCode: state.complexInviteCode, adminMinContactMethods: state.adminMinContactMethods, spots: state.spots };
         const blob = new Blob([JSON.stringify(exportObj, null, 2)], { type: 'application/json' });
@@ -3901,20 +4045,19 @@
           if (!targetCar) { showToast('이미 비어 있는 자리입니다.'); return; }
           targetCar.pendingClear = { requestedAt: nowDateTimeLabel(), requestedBy: state.resident.plate };
           const posLabel = pos === 'inner' ? '뒤쪽(안쪽)' : '앞쪽(바깥)';
-          state.notifications = state.notifications || [];
-          state.notifications.unshift({
-            id: 'NT-CLR-' + Date.now(),
-            cat: 'in',
+          state.alerts = state.alerts || [];
+          state.alerts.unshift({
+            id: 'AL-CLR-' + Date.now(),
             kind: 'clear_confirm_req',
             spotId: sp.id,
+            spotLabel: `${sp.label} · ${posLabel} 칸`,
             pos,
+            senderPlate: state.resident ? state.resident.plate : '',
             targetPlate: targetCar.plate,
-            title: '차량 비우기 확인 요청',
+            methodLabel: '차량 비우기 확인 요청',
             body: `다른 입주민이 [${targetCar.plate}] 차량 비우기를 요청했습니다. 실제로 차를 빼신 게 맞나요?`,
-            meta: `${sp.label} · ${posLabel} 칸`,
             time: nowDateTimeLabel(),
-            unread: true,
-            clearState: 'pending'
+            readAt: null
           });
           saveState(); render(); openSpotViewSheet(sp.id);
           showToast(`${targetCar.plate} 차주에게 '출차 확인' 알림을 보냈어요. 차주가 확인해야 자리가 비워집니다.`);
@@ -4070,8 +4213,9 @@
           if (selMethods.includes('sms') && resolvedPhone) {
             openNativeSms(resolvedPhone, body);
           }
+          const spForAlert = (state.spots || []).find(x => x.id === btn.dataset.spot);
           state.alerts.unshift({
-            id: String(Date.now()), spotId: btn.dataset.spot, targetPlate: targetPlate || '직접 입력 차량',
+            id: String(Date.now()), spotId: btn.dataset.spot, spotLabel: spForAlert ? spForAlert.label : '주차장의뜰', senderPlate: state.resident ? state.resident.plate : '', targetPlate: targetPlate || '직접 입력 차량',
             methodLabel: methodObj.label, body, time: nowHHMM(), readAt: null
           });
           if (selMethods.includes('phone')) playRingtone();
@@ -4243,7 +4387,12 @@
         state.userRole = 'guest';
         state.activeTab = 'map';
         saveState(); render();
-        showToast('방문객 임시 모드로 입장했어요. (본인 임시 주차 등록만 가능)');
+        showToast('방문객 둘러보기 모드입니다. 상단 버튼으로 언제든 입주민 인증으로 돌아갈 수 있어요.');
+      } else if (act === 'exit-guest-mode') {
+        state.deviceAuthenticated = false;
+        state.userRole = 'resident';
+        saveState(); render();
+        showToast('입주민 인증 화면으로 돌아왔습니다.');
       } else if (act === 'preview-auth-gate') {
         state.deviceAuthenticated = false;
         render();
@@ -4338,7 +4487,7 @@
           state.pendingApprovals.unshift({
             id: 'APP-' + Date.now(),
             dong, ho, plate, phone: phone || '미입력',
-            ledgerMatch: true, status: 'pending', testSentAt: null, confirmedAt: null
+            ledgerMatch: true, status: 'pending', joinedAt: nowDateTimeLabel(), testSentAt: null, confirmedAt: null, note: ''
           });
           saveState(); render();
           showToast('입주민 등록 신청이 전송되었어요. 관리자 승인 후 바로 열립니다.');
