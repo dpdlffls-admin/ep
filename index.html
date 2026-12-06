@@ -349,6 +349,8 @@
     ];
 
     const STORAGE_KEY = 'eileen_parking_v21';
+    // 무료 실시간 공유 DB (Firebase Realtime Database URL을 넣으면 입주민 전원 실시간 동기화!)
+    const DEFAULT_CLOUD_SYNC_URL = 'https://eileen-parking-default-rtdb.asia-southeast1.firebasedatabase.app';
     let cam = { cx: 650, cy: 365, zoom: 1.9 };
 
     let state = {
@@ -377,7 +379,7 @@
       deviceAuthenticated: true,
       userRole: 'resident', // 'resident' | 'guest'
       appMode: 'user', // 'user' | 'admin'
-      adminPin: '0000',
+      adminPin: '4613',
       adminMinContactMethods: 2,
       extPolicy: {
         requirePhoto: true,
@@ -448,8 +450,73 @@
       } catch (e) {}
     }
 
+    let lastCloudSyncHash = '';
+    let cloudSyncTimer = null;
+    function getCloudDbUrl() {
+      const u = (state.cloudSyncUrl || DEFAULT_CLOUD_SYNC_URL || '').trim().replace(/\/+$/, '');
+      return u && u.startsWith('https://') ? u : '';
+    }
+    async function pushCloudState() {
+      const base = getCloudDbUrl();
+      if (!base) return;
+      try {
+        const shared = {
+          spots: state.spots,
+          alerts: state.alerts,
+          opPolicy: state.opPolicy,
+          extPolicy: state.extPolicy,
+          adminMinContactMethods: state.adminMinContactMethods,
+          complexInviteCode: state.complexInviteCode,
+          updatedAt: Date.now()
+        };
+        const bodyStr = JSON.stringify(shared);
+        lastCloudSyncHash = bodyStr;
+        await fetch(`${base}/eileen_parking_live.json`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: bodyStr
+        });
+      } catch (e) {}
+    }
+    async function pullCloudState() {
+      const base = getCloudDbUrl();
+      if (!base) return;
+      try {
+        const res = await fetch(`${base}/eileen_parking_live.json`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!data || !Array.isArray(data.spots) || data.spots.length === 0) {
+          pushCloudState();
+          return;
+        }
+        const myPlate = state.resident && state.resident.plate;
+        data.spots.forEach(s => {
+          if (s.innerCar) s.innerCar.isMine = !!(myPlate && s.innerCar.plate === myPlate);
+          if (s.outerCar) s.outerCar.isMine = !!(myPlate && s.outerCar.plate === myPlate);
+        });
+        const newHash = JSON.stringify(data.spots) + JSON.stringify(data.alerts || []);
+        if (newHash !== lastCloudSyncHash) {
+          lastCloudSyncHash = newHash;
+          state.spots = data.spots;
+          if (Array.isArray(data.alerts)) state.alerts = data.alerts;
+          if (data.opPolicy) state.opPolicy = { ...state.opPolicy, ...data.opPolicy };
+          if (data.extPolicy) state.extPolicy = { ...state.extPolicy, ...data.extPolicy };
+          try { const { blueprintBg, ...persistable } = state; localStorage.setItem(STORAGE_KEY, JSON.stringify(persistable)); } catch (e) {}
+          const sheetOpen = !document.getElementById('sheet-overlay').classList.contains('hidden');
+          if (!sheetOpen) render();
+        }
+      } catch (e) {}
+    }
+    function startCloudSyncLoop() {
+      if (cloudSyncTimer) clearInterval(cloudSyncTimer);
+      if (!getCloudDbUrl()) return;
+      pullCloudState();
+      cloudSyncTimer = setInterval(pullCloudState, 2500);
+    }
+
     function saveState() {
       try { const { blueprintBg, ...persistable } = state; localStorage.setItem(STORAGE_KEY, JSON.stringify(persistable)); } catch (e) {}
+      pushCloudState();
     }
 
     // --- Helpers (Supports both preset slots AND custom HH:MM manual times!) ---
@@ -906,7 +973,7 @@
             <line x1="0" y1="0" x2="0" y2="8" stroke="#F43F5E" stroke-width="3" />
           </pattern>
           <pattern id="floorWatermark" width="84" height="46" patternUnits="userSpaceOnUse" patternTransform="rotate(-16)">
-            <text x="42" y="26" text-anchor="middle" font-size="10" font-weight="800" fill="#64748B" opacity="0.18" letter-spacing="0.06em">${state.floor} ${state.floor === 'B1' ? '지하1층' : '지하2층'}</text>
+            <text x="42" y="26" text-anchor="middle" font-size="10" font-weight="800" fill="#94A3B8" opacity="0.13" letter-spacing="0.06em">${state.floor} ${state.floor === 'B1' ? '지하1층' : '지하2층'}</text>
           </pattern>
         </defs>
         <rect x="-1200" y="-1200" width="3560" height="3040" fill="#F1F3F6" />
@@ -1038,7 +1105,7 @@
           outTxtFill = '#B45309'; outTxt = '시간비슷'; outSub = '(주의)';
         } else {
           outFill = '#E5E7EB'; outStroke = '#CBD5E1'; outDash = '';
-          outTxtFill = '#64748B'; outTxt = '이동필요'; outSub = '(후보)';
+          outTxtFill = '#64748B'; outTxt = '이중가능'; outSub = '(이동필요)';
         }
         if (s.outerCar) {
           if (s.innerCar && s.innerCar.isMine && !s.outerCar.isMine && !s.outerCar.isExternal) {
@@ -1289,201 +1356,240 @@
       `;
     }
 
-    // --- Aerial Bird's-Eye Surround-View HUD (Realistic Top-Down Car, Integrated Stopper, Bold Road, Matching Dashed Card) ---
+    // --- Refined Automotive-Grade Surround-View HUD (Row-Locked Balance, Full Date/Time Stamps, Crisp Action Button) ---
     function renderVertical3DCarView(s, ev) {
       const carColor = (car) => {
         if (!car) return '#60A5FA';
         if (car.isMine) return '#2563EB';
-        if (car.isExternal) return '#7A5AF8';
-        if (car.depTime === '09:30') return '#F79009';
-        if (!state.myDeparture) return '#475569';
+        if (car.isExternal) return '#8B5CF6';
+        if (car.depTime === '09:30') return '#F59E0B';
+        if (!state.myDeparture) return '#64748B';
         const diff = timeToMins(car.depTime) - timeToMins(state.myDeparture);
-        if (diff >= 30) return '#12B76A';
-        if (diff >= -15) return '#F79009';
-        return '#F04438';
+        if (diff >= 30) return '#10B981';
+        if (diff >= -15) return '#F59E0B';
+        return '#EF4444';
+      };
+      const formatStamp = (raw) => {
+        if (!raw) return '12/6(일) 21:10';
+        if (String(raw).includes('/')) return raw;
+        return `12/6(일) ${raw}`;
       };
       const inCol = carColor(s.innerCar);
       const outCol = (() => {
         if (s.innerCar && s.innerCar.isMine && s.outerCar && !s.outerCar.isMine && !s.outerCar.isExternal) {
           const myT = s.innerCar.depTime || state.myDeparture;
-          if (!myT) return '#475569';
-          if (s.outerCar.depTime === '09:30' || timeToMins(s.outerCar.depTime) >= timeToMins(myT)) return '#F04438';
-          if (timeToMins(myT) - timeToMins(s.outerCar.depTime) < 30) return '#F79009';
-          return '#12B76A';
+          if (!myT) return '#64748B';
+          if (s.outerCar.depTime === '09:30' || timeToMins(s.outerCar.depTime) >= timeToMins(myT)) return '#EF4444';
+          if (timeToMins(myT) - timeToMins(s.outerCar.depTime) < 30) return '#F59E0B';
+          return '#10B981';
         }
         return carColor(s.outerCar);
       })();
       const radarColor = !s.innerCar ? '#60A5FA' : inCol;
       const isAisleTop = (s.face === 'up');
+      const disScope = s.disabledScope || (s.disabled ? 'both' : 'none');
 
-      // Realistic top-down sedan/SUV silhouette (true 1:1.75 car proportion: 44x76, 4 tires, windshield, roof, rear glass, side mirrors, LEDs)
-      function renderTopDownCar(cx, cy, car, col, facingDown) {
-        const strokeCol = car.isMine ? '#BFDBFE' : 'rgba(255,255,255,0.42)';
-        const strokeW = car.isMine ? '1.8' : '1';
-        const subText = car.isExternal ? '미등록' : timeShort(car.depTime);
+      function renderBayCellSvg(car, col, isInner, facingDown, hasStopperTop, hasStopperBot) {
+        const subText = car ? (car.isExternal ? '미등록' : timeShort(car.depTime)) : '';
         const flipY = facingDown ? -1 : 1;
-        return `
-          <g transform="translate(${cx}, ${cy})">
+        const innerVisual = car ? `
+          <g transform="translate(68, 58)">
             <g transform="scale(1, ${flipY})">
-              <!-- Ground drop shadow -->
-              <rect x="-23" y="-36" width="46" height="75" rx="14" fill="#000000" opacity="0.45" />
-              <!-- 4 Tires subtly protruding at wheel wells -->
-              <rect x="-24" y="-27" width="4.5" height="14" rx="2" fill="#0B0F17" />
-              <rect x="19.5" y="-27" width="4.5" height="14" rx="2" fill="#0B0F17" />
-              <rect x="-24" y="13" width="4.5" height="14" rx="2" fill="#0B0F17" />
-              <rect x="19.5" y="13" width="4.5" height="14" rx="2" fill="#0B0F17" />
-              <!-- Sleek angled side mirrors -->
-              <path d="M -21 -13 L -27 -10 L -26.5 -6 L -20.5 -8 Z" fill="${col}" stroke="rgba(255,255,255,0.35)" stroke-width="0.7" />
-              <path d="M 21 -13 L 27 -10 L 26.5 -6 L 20.5 -8 Z" fill="${col}" stroke="rgba(255,255,255,0.35)" stroke-width="0.7" />
-              <!-- Realistic tapered automotive body -->
-              <path d="M -17 -36 C -9 -39, 9 -39, 17 -36 C 21 -33, 22 -24, 21.5 0 C 22 22, 21 32, 17 35 C 9 38, -9 38, -17 35 C -21 32, -22 22, -21.5 0 C -22 -24, -21 -33, -17 -36 Z"
-                fill="${col}" stroke="${strokeCol}" stroke-width="${strokeW}" />
-              <!-- Front hood contour lines -->
-              <path d="M -12 -33 L -10 -19 M 12 -33 L 10 -19" stroke="rgba(255,255,255,0.24)" stroke-width="0.9" stroke-linecap="round" />
-              <!-- Dual Front LED Headlights -->
-              <path d="M -16 -34.5 Q -12 -37 -7 -35" fill="none" stroke="#FEF9C3" stroke-width="2.4" stroke-linecap="round" />
-              <path d="M 7 -35 Q 12 -37 16 -34.5" fill="none" stroke="#FEF9C3" stroke-width="2.4" stroke-linecap="round" />
-              <!-- Sloped Front Windshield (dark glass) -->
-              <path d="M -16 -17 C -9 -22, 9 -22, 16 -17 L 13.5 -9 C 7 -11, -7 -11, -13.5 -9 Z"
-                fill="#0B1220" fill-opacity="0.88" stroke="rgba(255,255,255,0.18)" stroke-width="0.7" />
-              <!-- Roof Panel (tinted dark cabin for legible text) -->
-              <rect x="-13.5" y="-9" width="27" height="25" rx="4" fill="#0F172A" fill-opacity="0.62" stroke="rgba(255,255,255,0.14)" stroke-width="0.7" />
-              <!-- Rear Sloped Glass Window -->
-              <path d="M -13.5 16 C -7 17.5, 7 17.5, 13.5 16 L 15.5 25 C 8 28, -8 28, -15.5 25 Z"
-                fill="#0B1220" fill-opacity="0.85" stroke="rgba(255,255,255,0.14)" stroke-width="0.7" />
-              <!-- Rear Twin Red LED Tail-Lights -->
-              <path d="M -16 34.5 Q -11 36.2 -6 35.5" fill="none" stroke="#FCA5A5" stroke-width="2.3" stroke-linecap="round" />
-              <path d="M 6 35.5 Q 11 36.2 16 34.5" fill="none" stroke="#FCA5A5" stroke-width="2.3" stroke-linecap="round" />
+              <rect x="-23" y="-38" width="46" height="79" rx="14" fill="#000000" opacity="0.38" />
+              <rect x="-24" y="-28" width="4" height="14" rx="2" fill="#090D14" />
+              <rect x="20" y="-28" width="4" height="14" rx="2" fill="#090D14" />
+              <rect x="-24" y="14" width="4" height="14" rx="2" fill="#090D14" />
+              <rect x="20" y="14" width="4" height="14" rx="2" fill="#090D14" />
+              <path d="M -21 -14 L -27 -11 L -26.5 -7 L -20.5 -9 Z" fill="${col}" opacity="0.9" />
+              <path d="M 21 -14 L 27 -11 L 26.5 -7 L 20.5 -9 Z" fill="${col}" opacity="0.9" />
+              <path d="M -17 -38 C -8.5 -41, 8.5 -41, 17 -38 C 21 -35, 22 -25, 21.5 0 C 22 23, 21 34, 17 37 C 8.5 40, -8.5 40, -17 37 C -21 34, -22 23, -21.5 0 C -22 -25, -21 -35, -17 -38 Z"
+                fill="${col}" stroke="${car.isMine ? 'rgba(255,255,255,0.7)' : 'rgba(255,255,255,0.3)'}" stroke-width="${car.isMine ? '1.5' : '0.9'}" />
+              <path d="M -15 -36.5 Q -11 -38.5 -6 -37" fill="none" stroke="#FEF9C3" stroke-width="2.1" stroke-linecap="round" />
+              <path d="M 6 -37 Q 11 -38.5 15 -36.5" fill="none" stroke="#FEF9C3" stroke-width="2.1" stroke-linecap="round" />
+              <path d="M -15 -18 C -8 -22.5, 8 -22.5, 15 -18 L 12.5 -9.5 C 6 -11.5, -6 -11.5, -12.5 -9.5 Z" fill="#0B1220" fill-opacity="0.86" />
+              <rect x="-12.5" y="-9.5" width="25" height="25" rx="4" fill="#0F172A" fill-opacity="0.6" />
+              <path d="M -12.5 16 C -6 17.5, 6 17.5, 12.5 16 L 14.5 25.5 C 7 28.5, -7 28.5, -14.5 25.5 Z" fill="#0B1220" fill-opacity="0.82" />
+              <path d="M -15 36.5 Q -10.5 38 -6 37.5" fill="none" stroke="#FCA5A5" stroke-width="2.1" stroke-linecap="round" />
+              <path d="M 6 37.5 Q 10.5 38 15 36.5" fill="none" stroke="#FCA5A5" stroke-width="2.1" stroke-linecap="round" />
             </g>
-            <!-- Crisp upright plate & departure time centered on roof -->
-            <text x="0" y="${facingDown ? '-1' : '1'}" text-anchor="middle" font-size="9.5" font-weight="900" fill="#FFFFFF">${plate4(car.plate)}</text>
-            <text x="0" y="${facingDown ? '9.5' : '11.5'}" text-anchor="middle" font-size="8" font-weight="700" fill="#E2E8F0">${subText}</text>
+            <text x="0" y="${facingDown ? '-1' : '1'}" text-anchor="middle" font-size="10.5" font-weight="900" fill="#FFFFFF">${plate4(car.plate)}</text>
+            <text x="0" y="${facingDown ? '10.5' : '12.5'}" text-anchor="middle" font-size="8.2" font-weight="700" fill="#E2E8F0">${subText}</text>
           </g>
+        ` : `
+          <g>
+            <rect x="38" y="20" width="60" height="76" rx="12" fill="${isInner ? 'rgba(255,255,255,0.03)' : 'rgba(59,130,246,0.10)'}" stroke="${isInner ? 'rgba(148,163,184,0.45)' : 'rgba(96,165,250,0.65)'}" stroke-width="1.4" stroke-dasharray="4 3" />
+            <text x="68" y="54" text-anchor="middle" font-size="11" font-weight="800" fill="${isInner ? '#CBD5E1' : '#93C5FD'}">${isInner ? '안쪽 P' : '앞쪽 P'}</text>
+            <text x="68" y="70" text-anchor="middle" font-size="8.5" font-weight="600" fill="#94A3B8">${isInner ? '빈자리' : '이중가능'}</text>
+          </g>
+        `;
+        return `
+          <svg viewBox="0 0 116 116" class="w-full h-full block">
+            <rect x="22" y="0" width="92" height="116" fill="#1D2430" />
+            <line x1="22" y1="0" x2="22" y2="116" stroke="rgba(255,255,255,0.42)" stroke-width="1.6" />
+            <line x1="114" y1="0" x2="114" y2="116" stroke="rgba(255,255,255,0.42)" stroke-width="1.6" />
+            ${hasStopperTop ? '<rect x="44" y="4" width="20" height="4.5" rx="2.2" fill="#FACC15" opacity="0.9" /><rect x="72" y="4" width="20" height="4.5" rx="2.2" fill="#FACC15" opacity="0.9" />' : ''}
+            ${hasStopperBot ? '<rect x="44" y="107.5" width="20" height="4.5" rx="2.2" fill="#FACC15" opacity="0.9" /><rect x="72" y="107.5" width="20" height="4.5" rx="2.2" fill="#FACC15" opacity="0.9" />' : ''}
+            <text x="11" y="61" text-anchor="middle" font-size="9.5" font-weight="800" fill="#94A3B8">${isInner ? '뒤쪽' : '앞쪽'}</text>
+            ${innerVisual}
+          </svg>
         `;
       }
 
-      function renderEmptySlot(cx, cy, isInner) {
-        const x = cx - 32, y = cy - 35;
-        if (isInner) {
+      function renderInteractiveSlotCard(car, col, isInner) {
+        const pos = isInner ? 'inner' : 'outer';
+        const posTitle = isInner ? '뒤쪽 · 안쪽자리' : '앞쪽 · 바깥자리';
+        const slotDisabled = (disScope === 'both' || (isInner && disScope === 'inner') || (!isInner && disScope === 'outer'));
+        const isMyCard = !!(car && car.isMine);
+        const regT = car ? formatStamp(car.registeredAt) : '';
+        const updT = car ? formatStamp(car.updatedAt || car.registeredAt) : '';
+        const wasEdited = !!(car && car.updatedAt && car.registeredAt && updT !== regT);
+
+        if (slotDisabled) {
           return `
-            <g>
-              <rect x="${x}" y="${y}" width="64" height="70" rx="11" fill="#252C37" stroke="#CBD5E1" stroke-width="1.4" />
-              <text x="${cx}" y="${cy - 3}" text-anchor="middle" font-size="10.5" font-weight="800" fill="#E2E8F0">뒤쪽 P</text>
-              <text x="${cx}" y="${cy + 12}" text-anchor="middle" font-size="9" font-weight="700" fill="#94A3B8">먼저 주차</text>
-            </g>
+            <div class="h-full rounded-[14px] p-3 bg-[#F59E0B]/10 border border-[#F59E0B]/30 flex flex-col justify-between">
+              <div>
+                <div class="text-[11px] font-semibold text-[#FCD34D]">${posTitle}</div>
+                <div class="text-[14.5px] font-bold text-white mt-1">사용금지 구역</div>
+              </div>
+              <button type="button" disabled class="w-full h-8.5 py-1.5 rounded-[10px] bg-white/[0.06] text-[#64748B] text-[12px] font-semibold cursor-not-allowed mt-2">등록 불가</button>
+            </div>
           `;
         }
+
+        if (isMyCard) {
+          return `
+            <div class="h-full rounded-[14px] p-3 bg-[#FEE500] flex flex-col justify-between shadow-[0_4px_14px_rgba(254,229,0,0.22)]">
+              <div class="space-y-0.5">
+                <div class="flex items-center justify-between gap-1">
+                  <span class="inline-flex items-center gap-1 text-[10.5px] font-bold text-[#713F12]">
+                    <span class="px-1.5 py-0.5 rounded bg-[#191F28] text-[#FEE500] text-[9.5px] font-extrabold leading-none">내 차</span>
+                    <span>${posTitle}</span>
+                  </span>
+                  <span class="text-[11px] font-extrabold text-[#191F28]">${timeLabel(car.depTime)}</span>
+                </div>
+                <div class="text-[17px] font-black text-[#111827] tracking-tight leading-tight pt-0.5">${car.plate}</div>
+                <div class="text-[10px] font-semibold text-[#78350F] truncate">등록 ${regT}${wasEdited ? ' · 수정 ' + updT : ''}</div>
+              </div>
+              <button type="button" data-action="ask-checkout-mine"
+                class="w-full h-8.5 py-1.5 rounded-[10px] bg-[#191F28] hover:bg-[#2B3442] text-[#FEE500] text-[12px] font-extrabold tracking-tight transition mt-2">
+                출차 완료 (차 뺐어요)
+              </button>
+            </div>
+          `;
+        }
+
+        if (car) {
+          return `
+            <div class="h-full rounded-[14px] p-3 bg-white/[0.05] border border-white/[0.09] flex flex-col justify-between">
+              <div class="space-y-0.5">
+                <div class="text-[10.5px] font-semibold text-[#94A3B8]">${posTitle}</div>
+                <div class="text-[16.5px] font-extrabold text-white tracking-tight leading-tight pt-0.5">${car.plate}</div>
+                <div class="inline-flex items-center gap-1.5 text-[11.5px] font-bold" style="color:${car.isExternal ? '#C4B5FD' : col}">
+                  <span class="w-1.5 h-1.5 rounded-full" style="background:${car.isExternal ? '#C4B5FD' : col}"></span>
+                  <span>${car.isExternal ? '미등록 차량' : timeLabel(car.depTime) + ' 출차'}</span>
+                </div>
+                <div class="text-[10px] font-medium text-[#8B95A1] truncate">등록 ${regT}${wasEdited ? ' · 수정 ' + updT : ''}</div>
+              </div>
+              <button type="button" disabled
+                class="w-full h-8.5 py-1.5 rounded-[10px] bg-white/[0.06] text-[#64748B] text-[11.5px] font-semibold cursor-not-allowed mt-2">
+                주차 등록 완료
+              </button>
+            </div>
+          `;
+        }
+
         return `
-          <g>
-            <rect x="${x}" y="${y}" width="64" height="70" rx="11" fill="#3182F6" fill-opacity="0.12" stroke="#60A5FA" stroke-width="1.5" stroke-dasharray="5 3" />
-            <text x="${cx}" y="${cy - 3}" text-anchor="middle" font-size="11" font-weight="800" fill="#60A5FA">앞쪽 P</text>
-            <text x="${cx}" y="${cy + 12}" text-anchor="middle" font-size="9" font-weight="700" fill="#CBD5E1">이중가능</text>
-          </g>
+          <div class="h-full rounded-[14px] p-3 bg-[#3182F6]/[0.08] border border-dashed border-[#60A5FA]/45 flex flex-col justify-between">
+            <div class="space-y-0.5">
+              <div class="text-[10.5px] font-semibold text-[#93C5FD]">${posTitle}</div>
+              <div class="text-[16px] font-extrabold text-white pt-0.5">비어 있음</div>
+              <div class="text-[11px] font-medium text-[#94A3B8]">${isInner ? '안쪽 자리 바로 주차' : '앞쪽(바깥자리) 이중가능'}</div>
+            </div>
+            <button type="button" data-action="ask-park-time" data-spot="${s.id}" data-pos="${pos}"
+              class="w-full h-8.5 py-1.5 rounded-[10px] bg-[#3182F6] hover:bg-[#1B64DA] text-white text-[12px] font-bold shadow-[0_3px_10px_rgba(49,130,246,0.35)] transition mt-2">
+              ${isInner ? '안쪽 자리 등록' : '앞쪽(바깥) 등록'}
+            </button>
+          </div>
         `;
       }
 
-      // Right info card: NO '앞쪽/뒤쪽' text inside, BIG plate & departure time, distinct '등록 | 최종수정', and matching dashed blue border for empty outer slot!
-      function renderCallout(yTop, car, col, isInner) {
-        const regT = car ? (car.registeredAt || '21:10') : '';
-        const updT = car ? (car.updatedAt || regT) : '';
-        const isMyCard = !!(car && car.isMine);
-        const cardFill = isMyCard ? '#FEE500' : (!car && !isInner ? 'rgba(49,130,246,0.10)' : '#232934');
-        const cardStroke = isMyCard ? '#F59E0B' : (car ? col : (isInner ? '#CBD5E1' : '#60A5FA'));
-        const cardDash = (!car && !isInner) ? 'stroke-dasharray="5 3"' : '';
-        const cardStrokeW = isMyCard ? '2' : ((!car && !isInner) ? '1.5' : '1.3');
-        return `
-          <g>
-            <rect x="170" y="${yTop}" width="176" height="74" rx="12" fill="${cardFill}" stroke="${cardStroke}" stroke-width="${cardStrokeW}" ${cardDash} />
-            ${car ? `
-              <text x="184" y="${yTop + 26}" font-size="16" font-weight="900" fill="${isMyCard ? '#111827' : '#FFFFFF'}" letter-spacing="-0.02em">${car.plate}</text>
-              <text x="184" y="${yTop + 45}" font-size="12.5" font-weight="800" fill="${isMyCard ? '#1D4ED8' : car.isExternal ? '#C4B5FD' : col}">${isMyCard ? '내 차 · ' + timeLabel(car.depTime) : car.isExternal ? '미등록 차량' : timeLabel(car.depTime) + ' 출차'}</text>
-              <text x="184" y="${yTop + 63}" font-size="9" font-weight="600" fill="${isMyCard ? '#475569' : '#94A3B8'}">등록 ${regT}  <tspan fill="${isMyCard ? '#94A3B8' : '#475569'}">|</tspan>  <tspan fill="${isMyCard ? '#1E293B' : '#CBD5E1'}" font-weight="700">최종수정 ${updT}</tspan></text>
-            ` : `
-              <text x="184" y="${yTop + 34}" font-size="14.5" font-weight="900" fill="${isInner ? '#E2E8F0' : '#60A5FA'}">비어 있음</text>
-              <text x="184" y="${yTop + 53}" font-size="11" font-weight="700" fill="${isInner ? '#94A3B8' : '#CBD5E1'}">${isInner ? '스토퍼 쪽 (먼저 주차)' : '이중주차 가능'}</text>
-            `}
-          </g>
-        `;
-      }
+      const topRowBay = isAisleTop
+        ? renderBayCellSvg(s.outerCar, outCol, false, false, false, false)
+        : renderBayCellSvg(s.innerCar, inCol, true, true, true, false);
+      const botRowBay = isAisleTop
+        ? renderBayCellSvg(s.innerCar, inCol, true, false, false, true)
+        : renderBayCellSvg(s.outerCar, outCol, false, true, false, false);
 
-      // Unified garage floor (NO separate curb rectangle — stoppers sit directly INSIDE the parking bay!)
-      const aisleY = isAisleTop ? 0 : 194;
-      const bayTop = isAisleTop ? 38 : 6;
-      const bayBot = isAisleTop ? 226 : 194;
-      const divY = isAisleTop ? 132 : 100;
-      const topSlotCy = isAisleTop ? 85 : 55;
-      const botSlotCy = isAisleTop ? 177 : 147;
-      const stopperY = isAisleTop ? 216 : 11;
-      const bayCx = 94;
+      const topRowCard = isAisleTop
+        ? renderInteractiveSlotCard(s.outerCar, outCol, false)
+        : renderInteractiveSlotCard(s.innerCar, inCol, true);
+      const botRowCard = isAisleTop
+        ? renderInteractiveSlotCard(s.innerCar, inCol, true)
+        : renderInteractiveSlotCard(s.outerCar, outCol, false);
 
-      const topSlotHtml = isAisleTop
-        ? (s.outerCar ? renderTopDownCar(bayCx, topSlotCy, s.outerCar, outCol, false) : renderEmptySlot(bayCx, topSlotCy, false))
-        : (s.innerCar ? renderTopDownCar(bayCx, topSlotCy, s.innerCar, inCol, true) : renderEmptySlot(bayCx, topSlotCy, true));
-
-      const botSlotHtml = isAisleTop
-        ? (s.innerCar ? renderTopDownCar(bayCx, botSlotCy, s.innerCar, inCol, false) : renderEmptySlot(bayCx, botSlotCy, true))
-        : (s.outerCar ? renderTopDownCar(bayCx, botSlotCy, s.outerCar, outCol, true) : renderEmptySlot(bayCx, botSlotCy, false));
-
-      const topCalloutHtml = isAisleTop
-        ? renderCallout(topSlotCy - 37, s.outerCar, outCol, false)
-        : renderCallout(topSlotCy - 37, s.innerCar, inCol, true);
-
-      const botCalloutHtml = isAisleTop
-        ? renderCallout(botSlotCy - 37, s.innerCar, inCol, true)
-        : renderCallout(botSlotCy - 37, s.outerCar, outCol, false);
-
-      const topDownMainSvg = `
-        <svg viewBox="0 0 360 234" class="w-full h-full block bg-[#1B2029]">
-          <rect x="0" y="0" width="360" height="234" fill="#1B2029" />
-
-          <!-- Bright Light-Grey Driving Road Lane (No triangles, extended dashes, bold '주행 통로 (차로)') -->
-          <rect x="0" y="${aisleY}" width="360" height="40" fill="#E2E8F0" />
-          <line x1="0" y1="${isAisleTop ? 40 : 194}" x2="360" y2="${isAisleTop ? 40 : 194}" stroke="#94A3B8" stroke-width="1.6" />
-          <line x1="10" y1="${aisleY + 20}" x2="112" y2="${aisleY + 20}" stroke="#64748B" stroke-width="2" stroke-dasharray="10 7" />
-          <line x1="248" y1="${aisleY + 20}" x2="350" y2="${aisleY + 20}" stroke="#64748B" stroke-width="2" stroke-dasharray="10 7" />
-          <text x="180" y="${aisleY + 24.5}" text-anchor="middle" font-size="12" font-weight="900" fill="#0F172A" letter-spacing="0.04em">주행 통로 (차로)</text>
-
-          <!-- Unified Parking Bay (Stoppers integrated INSIDE the bay!) -->
-          <rect x="34" y="${bayTop}" width="120" height="${bayBot - bayTop}" fill="#222834" fill-opacity="0.72" />
-          <line x1="34" y1="${bayTop}" x2="34" y2="${bayBot}" stroke="rgba(255,255,255,0.68)" stroke-width="2.2" />
-          <line x1="154" y1="${bayTop}" x2="154" y2="${bayBot}" stroke="rgba(255,255,255,0.68)" stroke-width="2.2" />
-          <line x1="36" y1="${divY}" x2="152" y2="${divY}" stroke="rgba(255,255,255,0.32)" stroke-width="1.4" stroke-dasharray="5 4" />
-
-          <!-- Twin Yellow Wheel Stoppers INSIDE the parking bay -->
-          <rect x="64" y="${stopperY}" width="24" height="5.5" rx="2.5" fill="#FACC15" opacity="0.95" />
-          <rect x="100" y="${stopperY}" width="24" height="5.5" rx="2.5" fill="#FACC15" opacity="0.95" />
-
-          <!-- Centered '앞쪽' / '뒤쪽' Labels in Left Margin (x=17 exact center of 0..34) -->
-          <text x="17" y="${topSlotCy + 3.5}" text-anchor="middle" font-size="10" font-weight="800" fill="#CBD5E1">${isAisleTop ? '앞쪽' : '뒤쪽'}</text>
-          <text x="17" y="${botSlotCy + 3.5}" text-anchor="middle" font-size="10" font-weight="800" fill="#CBD5E1">${isAisleTop ? '뒤쪽' : '앞쪽'}</text>
-
-          <!-- Cars / Empty Slots -->
-          ${topSlotHtml}
-          ${botSlotHtml}
-
-          <!-- Right Status Callouts -->
-          ${topCalloutHtml}
-          ${botCalloutHtml}
-        </svg>
+      const aisleBarHtml = `
+        <div class="h-7 bg-[#222936] border-y border-white/[0.07] flex items-center justify-center gap-3 px-4">
+          <span class="flex-1 border-t border-dashed border-white/20"></span>
+          <span class="text-[10.5px] font-bold text-[#94A3B8] tracking-[0.12em] shrink-0">주행 통로 (차로)</span>
+          <span class="flex-1 border-t border-dashed border-white/20"></span>
+        </div>
       `;
 
       return `
-        <div class="w-full rounded-[20px] overflow-hidden bg-[#161920] border border-black/10 shadow-[0_6px_24px_rgba(15,23,42,0.12)]">
-          <div class="px-3.5 py-2 border-b border-white/10 flex items-center justify-between gap-2 text-[11.5px]">
-            <span class="inline-flex items-center gap-1.5 text-white/90 font-semibold truncate">
+        <div class="w-full rounded-[22px] overflow-hidden bg-gradient-to-b from-[#171D27] to-[#12161E] ring-1 ring-white/10 shadow-[0_12px_30px_rgba(15,23,42,0.18)]">
+          <div class="px-4 py-2.5 border-b border-white/[0.08] flex items-center justify-between gap-2">
+            <span class="inline-flex items-center gap-2 text-white font-bold text-[12.5px] tracking-tight truncate">
               <span class="w-2 h-2 rounded-full shrink-0" style="background:${radarColor}"></span>
-              <span class="truncate">${s.floor === 'B1' ? '지하1층' : '지하2층'} · 기둥 ${s.pillar}</span>
+              <span class="truncate">${s.floor === 'B1' ? '지하1층' : '지하2층'} · ${s.pillar}</span>
             </span>
             <div class="flex items-center gap-1.5 shrink-0">
               <button type="button" data-action="open-time-sheet"
                 class="px-2.5 py-0.5 rounded-full bg-[#FEE500] text-[#191F28] text-[11px] font-extrabold inline-flex items-center gap-1 hover:bg-[#F5DC00] transition">
-                <span>내 출차시간 ${timeShort(state.myDeparture)}</span>
+                <span>내 출차 ${timeShort(state.myDeparture)}</span>
               </button>
-              <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold ${ev.badge}">${ev.label}</span>
+              <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold ${ev.badge}">${ev.label}</span>
             </div>
           </div>
-          <div class="w-full aspect-[360/234] bg-[#1B2029]">
-            ${topDownMainSvg}
+
+          ${isAisleTop ? aisleBarHtml : ''}
+
+          <!-- Row-Locked 2x2 Grid: Left aerial bay & Right info card match height 1:1 -->
+          <div class="p-2.5 space-y-2">
+            <div class="grid grid-cols-[118px_1fr] gap-2.5 items-stretch min-h-[126px]">
+              <div class="rounded-t-[10px] overflow-hidden border-b border-dashed border-white/20">
+                ${topRowBay}
+              </div>
+              <div>${topRowCard}</div>
+            </div>
+            <div class="grid grid-cols-[118px_1fr] gap-2.5 items-stretch min-h-[126px]">
+              <div class="rounded-b-[10px] overflow-hidden">
+                ${botRowBay}
+              </div>
+              <div>${botRowCard}</div>
+            </div>
+          </div>
+
+          ${!isAisleTop ? aisleBarHtml : ''}
+
+          <!-- Distinct, Clickable Field-Correction Action Button inside HUD Footer -->
+          <div class="p-2.5 pt-2 border-t border-white/[0.08] bg-[#10141C] flex items-center gap-2">
+            <button type="button" data-action="open-mismatch-sheet" data-spot="${s.id}"
+              class="flex-1 px-3 py-2.5 rounded-[13px] bg-[#242C3A] hover:bg-[#2D3748] border border-white/15 flex items-center justify-between gap-2.5 text-left shadow-sm transition min-w-0">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <span class="w-8 h-8 rounded-[9px] bg-[#10B981]/20 text-[#34D399] flex items-center justify-center shrink-0">
+                  <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+                </span>
+                <div class="min-w-0">
+                  <div class="text-[13px] font-extrabold text-white leading-tight truncate">현장과 다른가요?</div>
+                  <div class="text-[11px] font-medium text-[#94A3B8] leading-tight mt-0.5 truncate">미등록 차량 · 빈자리·번호 정정</div>
+                </div>
+              </div>
+              <span class="px-2.5 py-1 rounded-[8px] bg-white/10 text-white text-[11.5px] font-bold shrink-0">정정하기 ›</span>
+            </button>
+            ${state.appMode === 'admin' ? `
+              <button type="button" data-action="open-edit-spot" data-spot="${s.id}"
+                class="px-3 h-[52px] rounded-[13px] bg-[#FEE500] hover:bg-[#F5DC00] text-[#191F28] text-[12px] font-extrabold shrink-0">관리<br/>수정</button>
+            ` : ''}
           </div>
         </div>
       `;
@@ -1737,21 +1843,29 @@
       const html = `
         ${renderVertical3DCarView(s, ev)}
 
-        <div class="grid grid-cols-2 p-1 rounded-[12px] bg-[#F2F4F6]">
-          <button type="button" data-action="set-sheet-tab" data-subtab="park"
-            class="h-9 rounded-[9px] text-[13.5px] font-semibold transition ${
-              state.sheetSubTab === 'park' ? 'bg-white text-[#191F28] shadow-[0_1px_3px_rgba(0,0,0,0.08)]' : 'text-[#6B7684]'
-            }">주차 · 관리</button>
-          <button type="button" data-action="set-sheet-tab" data-subtab="msg"
-            class="h-9 rounded-[9px] text-[13.5px] font-semibold transition ${
-              state.sheetSubTab === 'msg' ? 'bg-white text-[#191F28] shadow-[0_1px_3px_rgba(0,0,0,0.08)]' : 'text-[#6B7684]'
-            }">메시지 보내기</button>
-        </div>
+        ${myInnerBlocked ? `
+          <div class="p-3 rounded-[14px] ${myInnerBlocked.level === 'red' ? 'bg-[#FEF3F2] border border-[#F04438]' : 'bg-[#FFFAEB] border border-[#F79009]'} space-y-1.5">
+            <div class="flex items-center gap-1.5 text-[13px] font-extrabold ${myInnerBlocked.level === 'red' ? 'text-[#B42318]' : 'text-[#B54708]'}">
+              <i data-lucide="alert-triangle" class="w-4 h-4 shrink-0"></i>
+              <span>출차 막힘 주의 · 앞차 확인 필요</span>
+            </div>
+            <p class="text-[12px] font-semibold ${myInnerBlocked.level === 'red' ? 'text-[#7A271A]' : 'text-[#93370D]'} leading-snug">${myInnerBlocked.msg}</p>
+          </div>
+        ` : ''}
 
-        ${state.sheetSubTab === 'park' ? parkTabHtml : msgTabHtml}
+        <div class="mt-4 pt-4 border-t-2 border-[#E8ECF2] space-y-3">
+          <div class="flex items-center gap-2 px-0.5">
+            <span class="w-7 h-7 rounded-[9px] bg-[#EBF9F0] text-[#168A3E] flex items-center justify-center shrink-0">
+              <i data-lucide="message-circle" class="w-4.5 h-4.5"></i>
+            </span>
+            <span class="text-[17px] font-extrabold text-[#191F28] tracking-tight">메시지 보내기</span>
+          </div>
+          ${msgTabHtml}
+        </div>
       `;
 
-      openSheet(s.nickname ? `${s.label} (${s.nickname})` : s.label, html);
+      const dirTag = s.face === 'up' ? '앞쪽' : s.face === 'down' ? '뒤쪽' : '측면';
+      openSheet(`${s.label} (${dirTag})`, html);
     }
 
     // --- Tab 2: Refined Kakao/Toss Messaging & Read-Receipt Timeline ---
@@ -2512,6 +2626,17 @@
               <input id="adm-invite-code" type="text" value="${state.complexInviteCode}" class="flex-1 h-11 px-3 rounded-[12px] bg-[#F5F6F8] font-semibold text-[13.5px] outline-none" />
               <button type="submit" class="px-4 h-11 rounded-[12px] bg-[#191F28] text-white font-semibold text-[13px] shrink-0">변경</button>
             </form>
+            <div class="pt-2 border-t border-[#ECEFF3] space-y-1.5">
+              <div class="flex items-center justify-between">
+                <span class="text-[12.5px] font-bold text-[#191F28]">실시간 공유 DB 연동 (Firebase)</span>
+                <span class="px-2 py-0.5 rounded-full text-[10.5px] font-bold ${getCloudDbUrl() ? 'bg-[#ECFDF3] text-[#168A3E]' : 'bg-[#F2F4F6] text-[#6B7684]'}">${getCloudDbUrl() ? '실시간 연결됨' : '미연결 (로컬 체험)'}</span>
+              </div>
+              <form id="admin-cloud-url-form" class="flex gap-2">
+                <input id="adm-cloud-url" type="url" value="${state.cloudSyncUrl || DEFAULT_CLOUD_SYNC_URL || ''}" placeholder="https://프로젝트.firebasedatabase.app"
+                  class="flex-1 h-10 px-3 rounded-[11px] bg-[#F5F6F8] font-medium text-[12px] outline-none" />
+                <button type="submit" class="px-3.5 h-10 rounded-[11px] bg-[#168A3E] text-white font-bold text-[12px] shrink-0">연동</button>
+              </form>
+            </div>
             <!-- Built-in Real QR Code Generator & Open-Source JSON Config Export/Import -->
             <div class="pt-2 border-t border-[#ECEFF3] space-y-2">
               <div class="text-[12.5px] font-bold text-[#191F28]">기둥 QR 즉시 생성 · 단지 설정 백업 (오픈소스 공용)</div>
@@ -3309,7 +3434,7 @@
       });
       const sp = state.spots.find(s => s.id === spotId);
       if (sp) {
-        const nowT = nowHHMM();
+        const nowT = nowDateTimeLabel();
         const carObj = { plate: state.resident.plate, depTime, isMine: true, isExternal: false, registeredAt: nowT, updatedAt: nowT };
         if (pos === 'inner') sp.innerCar = carObj;
         else sp.outerCar = carObj;
@@ -4201,6 +4326,13 @@
         state.adminSelectedSpotId = newSpot.id;
         saveState(); render();
         showToast(`${newSpot.label} 구역을 추가했어요.`);
+      } else if (e.target.id === 'admin-cloud-url-form') {
+        e.preventDefault();
+        state.cloudSyncUrl = document.getElementById('adm-cloud-url').value.trim().replace(/\/+$/, '');
+        saveState();
+        startCloudSyncLoop();
+        render();
+        showToast(state.cloudSyncUrl ? '실시간 공유 DB를 연결했어요! 이제 입주민 간 실시간 반영됩니다.' : '실시간 DB 연결을 해제했어요.');
       } else if (e.target.id === 'admin-code-form') {
         e.preventDefault();
         const code = document.getElementById('adm-invite-code').value.trim().toUpperCase();
@@ -4297,7 +4429,7 @@
             const oldT = sp.innerCar.depTime;
             if (p && p.value.trim()) sp.innerCar.plate = p.value.trim();
             if (t && t.value && t.value !== oldT) {
-              sp.innerCar.depTime = t.value; sp.innerCar.updatedAt = nowHHMM();
+              sp.innerCar.depTime = t.value; sp.innerCar.updatedAt = nowDateTimeLabel();
               if (sp.outerCar && !sp.outerCar.isExternal) {
                 dispatchPairedAutoAlert({
                   spot: sp, targetPlate: sp.outerCar.plate, kindLabel: '출차시간 변경 알림',
@@ -4313,7 +4445,7 @@
             const oldT = sp.outerCar.depTime;
             if (p && p.value.trim()) sp.outerCar.plate = p.value.trim();
             if (t && t.value && t.value !== oldT) {
-              sp.outerCar.depTime = t.value; sp.outerCar.updatedAt = nowHHMM();
+              sp.outerCar.depTime = t.value; sp.outerCar.updatedAt = nowDateTimeLabel();
               if (sp.innerCar && !sp.innerCar.isExternal) {
                 dispatchPairedAutoAlert({
                   spot: sp, targetPlate: sp.innerCar.plate, kindLabel: '출차시간 변경 알림',
@@ -4512,6 +4644,7 @@
         }
       }
     });
+    startCloudSyncLoop();
 </script>
 </body>
 </html>
