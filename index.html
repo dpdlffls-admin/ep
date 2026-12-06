@@ -249,7 +249,7 @@
       { x: 48, y: 426, cols: 4, w: 24, h: 36 }
     ];
 
-    function buildInitialSpots() {
+    function buildInitialSpots(withDemo = false) {
       const spots = [];
       const sampleTimes = ['06:30', '07:00', '07:30', '08:00', '09:30', '06:00', '08:00', '07:30', '09:30'];
       const krChars = ['가','나','다','라','마','거','너','더','러','머','버','서','어','저','고','노','도','로','모','보','소','오','조','구','누','두','루','무','부','수','우','주'];
@@ -276,8 +276,8 @@
           const id = `${floor}-${dong.replace('동', '')}-${pillarPrefix}${pNum}`;
           const seed = idx++;
           const dep = sampleTimes[seed % sampleTimes.length];
-          const isInnerEmpty = (seed % 11 === 4);
-          const hasOuter = !isInnerEmpty && (seed % 5 === 3);
+          const isInnerEmpty = !withDemo || (seed % 11 === 4);
+          const hasOuter = withDemo && !isInnerEmpty && (seed % 5 === 3);
           const plate = isInnerEmpty ? null : nextUniquePlate();
           const outerDep = sampleTimes[(seed + 2) % sampleTimes.length];
           const outerPlate = hasOuter ? nextUniquePlate() : null;
@@ -288,8 +288,8 @@
             label: `${floor === 'B1' ? '지하1층' : '지하2층'} ${dong} ${pillarPrefix}${pNum}`,
             nickname: `${pillarPrefix}${pNum} ${face === 'up' ? '앞' : '뒤'}`,
             x, y, face,
-            innerCar: isInnerEmpty ? null : { plate, depTime: dep, isMine: false, isExternal: false, registeredAt: '21:10', updatedAt: '21:10', contactMethods: seed % 2 === 0 ? ['kakao', 'app'] : ['sms', 'phone'] },
-            outerCar: hasOuter ? { plate: outerPlate, depTime: outerDep, isMine: false, isExternal: false, registeredAt: '21:25', updatedAt: '21:25', contactMethods: ['kakao', 'sms'] } : null
+            innerCar: isInnerEmpty ? null : { plate, depTime: dep, isMine: false, isExternal: false, registeredAt: '12/6(일) 21:10', updatedAt: '12/6(일) 21:10', contactMethods: seed % 2 === 0 ? ['kakao', 'app'] : ['sms', 'phone'] },
+            outerCar: hasOuter ? { plate: outerPlate, depTime: outerDep, isMine: false, isExternal: false, registeredAt: '12/6(일) 21:25', updatedAt: '12/6(일) 21:25', contactMethods: ['kakao', 'sms'] } : null
           });
         });
       }
@@ -311,15 +311,16 @@
       addCluster('B2', '103동', 'E', 2, [[828, 366], [878, 366]], 'down');
       addCluster('B2', '103동', 'D', 2, [[818, 444], [868, 444], [918, 444]], 'up');
 
-      // Pre-place 1 demo '내 차' (so user can immediately test '내 차 위치로 이동 및 강조') & 1 demo '외부차량'
-      const myDemo = spots.find(s => s.id === 'B1-105-D08');
-      if (myDemo) {
-        myDemo.innerCar = { plate: '383부 1169', depTime: '08:00', isMine: false, isExternal: false, registeredAt: '21:05', updatedAt: '21:05', contactMethods: ['kakao', 'app', 'sms'] };
-        myDemo.outerCar = { plate: '123가 4829', depTime: '07:00', isMine: true, isExternal: false, registeredAt: '21:40', updatedAt: '21:40' };
-      }
-      const extDemo = spots.find(s => s.id === 'B1-104-E04');
-      if (extDemo) {
-        extDemo.outerCar = { plate: '99허 4102', depTime: '09:30', isMine: false, isExternal: true, registeredAt: '22:02', updatedAt: '22:02' };
+      if (withDemo) {
+        const myDemo = spots.find(s => s.id === 'B1-105-D08');
+        if (myDemo) {
+          myDemo.innerCar = { plate: '383부 1169', depTime: '08:00', isMine: false, isExternal: false, registeredAt: '12/6(일) 21:05', updatedAt: '12/6(일) 21:05', contactMethods: ['kakao', 'app', 'sms'] };
+          myDemo.outerCar = { plate: '123가 4829', depTime: '07:00', isMine: true, isExternal: false, registeredAt: '12/6(일) 21:40', updatedAt: '12/6(일) 21:40' };
+        }
+        const extDemo = spots.find(s => s.id === 'B1-104-E04');
+        if (extDemo) {
+          extDemo.outerCar = { plate: '99허 4102', depTime: '09:30', isMine: false, isExternal: true, registeredAt: '12/6(일) 22:02', updatedAt: '12/6(일) 22:02' };
+        }
       }
 
       return spots;
@@ -348,7 +349,7 @@
       { id: 'movedDone', short: '이동 완료', title: '차량 이동 완료', body: '{TARGET} 차주님, 안녕하세요.\n[{CAR}] 차주입니다.\n차량 이동을 완료했습니다. 편히 출차하시고 좋은 하루 보내세요.\n(위치: {SPOT})\n\n※ 주차장의뜰(죽전역 에일린의뜰) 앱을 통해 발송된 메시지입니다.' }
     ];
 
-    const STORAGE_KEY = 'eileen_parking_v21';
+    const STORAGE_KEY = 'eileen_parking_prod_v1';
     // 무료 실시간 공유 DB (Firebase Realtime Database URL을 넣으면 입주민 전원 실시간 동기화!)
     const DEFAULT_CLOUD_SYNC_URL = 'https://eileen-parking-default-rtdb.asia-southeast1.firebasedatabase.app';
     let cam = { cx: 650, cy: 365, zoom: 1.9 };
@@ -376,19 +377,19 @@
       adminEditMode: false,
       adminSelectedSpotId: null,
       complexInviteCode: 'EILEEN2026',
-      deviceAuthenticated: true,
+      deviceAuthenticated: false,
       userRole: 'resident', // 'resident' | 'guest'
       appMode: 'user', // 'user' | 'admin'
       adminPin: '4613',
       adminMinContactMethods: 2,
       extPolicy: {
-        requirePhoto: true,
+        requirePhoto: false,
         autoOcr: true,
-        requireQr: true,
+        requireQr: false,
         strictPlate: true
       },
       opPolicy: {
-        requireQrForParking: true,
+        requireQrForParking: false,
         allowOverwrite: true,
         autoPairNotify: true,
         requireConfirmBtn: true,
@@ -399,26 +400,19 @@
       blueprintBg: { B1: null, B2: null },
       blueprintOpacity: 0.72,
       searchQuery: '',
-      residentRegistry: [
-        '123가 4829', '383부 1169', '24소 8278', '85무 1890', '199소 5563',
-        '43오 0606', '21다 3912', '128가 5581', '67나 7312', '192다 1904',
-        '51라 2047', '304마 6120', '88바 3398', '215사 9015', '49아 4410',
-        '173자 7743', '62차 1285'
-      ],
-      pendingApprovals: [
-        { id: 'APP-1', dong: '104동', ho: '802호', plate: '52나 9031', phone: '010-****-5678', ledgerMatch: true, status: 'pending', testSentAt: null, confirmedAt: null },
-        { id: 'APP-2', dong: '106동', ho: '1503호', plate: '77라 2840', phone: '010-****-1192', ledgerMatch: true, status: 'approved_wait_test', testSentAt: null, confirmedAt: null },
-        { id: 'APP-3', dong: '108동', ho: '301호', plate: '91하 7710', phone: '010-****-4401', ledgerMatch: false, status: 'pending', testSentAt: null, confirmedAt: null }
-      ],
+      residentRegistry: [],
+      pendingApprovals: [],
       resident: {
-        dong: '105동',
-        ho: '1402호',
-        plate: '123가 4829',
-        inviteCode: 'EILEEN2026',
-        verified: true,
+        dong: '',
+        ho: '',
+        plate: '',
+        phone: '',
+        inviteCode: '',
+        verified: false,
+        approvalStatus: 'none', // 'none' | 'pending' | 'approved'
         contactMethods: ['kakao', 'sms', 'app']
       },
-      spots: buildInitialSpots(),
+      spots: buildInitialSpots(false),
       notifyPrefs: {
         pairEvents: true,
         readReceipts: true,
@@ -426,11 +420,7 @@
         adminNotice: true
       },
       notifTrash: [],
-      notifications: [
-        { id: 'NT-REMIND-1', cat: 'io', kind: 'pre_departure_remind', title: '출차 10분 전 확인', body: '곧 출차 예정 시각(오전 7:00)입니다. 차량을 빼실 예정이거나 이미 빼셨나요?', meta: '지하1층 105동 D08 · 123가 4829', time: '12/7(월) 06:50', unread: true, remindState: 'pending' },
-        { id: 'NT-1', cat: 'in', title: '뒷차 출차시간 확인', body: '뒷차(383부 1169)는 오전 8:00 출차 예정입니다.', meta: '지하1층 105동 D08 · 내 차 앞칸 주차', time: '12/6(일) 21:40', unread: true },
-        { id: 'NT-2', cat: 'io', title: '내 차 주차 완료', body: '오전 7:00 출차 예정으로 주차 등록되었습니다.', meta: '지하1층 105동 D08 · 123가 4829', time: '12/6(일) 21:40', unread: false }
-      ],
+      notifications: [],
       alerts: []
     };
 
@@ -463,6 +453,8 @@
         const shared = {
           spots: state.spots,
           alerts: state.alerts,
+          pendingApprovals: state.pendingApprovals || [],
+          residentRegistry: state.residentRegistry || [],
           opPolicy: state.opPolicy,
           extPolicy: state.extPolicy,
           adminMinContactMethods: state.adminMinContactMethods,
@@ -471,7 +463,7 @@
         };
         const bodyStr = JSON.stringify(shared);
         lastCloudSyncHash = bodyStr;
-        await fetch(`${base}/eileen_parking_live.json`, {
+        await fetch(`${base}/eileen_parking_prod_v1.json`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: bodyStr
@@ -482,7 +474,7 @@
       const base = getCloudDbUrl();
       if (!base) return;
       try {
-        const res = await fetch(`${base}/eileen_parking_live.json`);
+        const res = await fetch(`${base}/eileen_parking_prod_v1.json`);
         if (!res.ok) return;
         const data = await res.json();
         if (!data || !Array.isArray(data.spots) || data.spots.length === 0) {
@@ -494,13 +486,22 @@
           if (s.innerCar) s.innerCar.isMine = !!(myPlate && s.innerCar.plate === myPlate);
           if (s.outerCar) s.outerCar.isMine = !!(myPlate && s.outerCar.plate === myPlate);
         });
-        const newHash = JSON.stringify(data.spots) + JSON.stringify(data.alerts || []);
+        const newHash = JSON.stringify(data.spots) + JSON.stringify(data.alerts || []) + JSON.stringify(data.pendingApprovals || []) + JSON.stringify(data.residentRegistry || []);
         if (newHash !== lastCloudSyncHash) {
           lastCloudSyncHash = newHash;
           state.spots = data.spots;
           if (Array.isArray(data.alerts)) state.alerts = data.alerts;
+          if (Array.isArray(data.pendingApprovals)) state.pendingApprovals = data.pendingApprovals;
+          if (Array.isArray(data.residentRegistry)) state.residentRegistry = data.residentRegistry;
           if (data.opPolicy) state.opPolicy = { ...state.opPolicy, ...data.opPolicy };
           if (data.extPolicy) state.extPolicy = { ...state.extPolicy, ...data.extPolicy };
+          // Auto-unlock resident phone as soon as Admin approves their plate!
+          if (!state.deviceAuthenticated && state.resident && state.resident.approvalStatus === 'pending' && state.resident.plate && state.residentRegistry.includes(state.resident.plate)) {
+            state.resident.verified = true;
+            state.resident.approvalStatus = 'approved';
+            state.deviceAuthenticated = true;
+            showToast('관리자 승인이 완료되었습니다! 바로 이용하실 수 있습니다.');
+          }
           try { const { blueprintBg, ...persistable } = state; localStorage.setItem(STORAGE_KEY, JSON.stringify(persistable)); } catch (e) {}
           const sheetOpen = !document.getElementById('sheet-overlay').classList.contains('hidden');
           if (!sheetOpen) render();
@@ -2651,6 +2652,19 @@
                 </button>
               </div>
             </div>
+            <div class="pt-2 border-t border-[#ECEFF3] space-y-2">
+              <div class="text-[12.5px] font-bold text-[#191F28]">테스트용 가상 데이터 / 실제 배포 초기화</div>
+              <div class="grid grid-cols-2 gap-2">
+                <button type="button" data-action="admin-load-demo"
+                  class="h-10 rounded-[12px] bg-[#FFFBEB] hover:bg-[#FEF3C7] border border-[#F59E0B]/50 text-[#92400E] font-bold text-[12px] transition">
+                  테스트용 가상 데이터 채우기
+                </button>
+                <button type="button" data-action="admin-clear-production"
+                  class="h-10 rounded-[12px] bg-[#FEF3F2] hover:bg-[#FEE4E2] text-[#B42318] font-bold text-[12px] transition">
+                  실제 배포용 전체 비우기
+                </button>
+              </div>
+            </div>
             <button type="button" data-action="admin-reset-all-cars"
               class="t-btn w-full rounded-[14px] bg-[#FEF3F2] hover:bg-[#FEE4E2] text-[#B42318] font-semibold text-[14px] transition">
               07:30 전체 주차 차량 일괄 초기화
@@ -2822,7 +2836,8 @@
     function openMismatchSheet(spotId) {
       const s = state.spots.find(x => x.id === spotId);
       if (!s) return;
-      const isQrOk = (qrVerifiedSpotId === s.id);
+      const needPillarQr = !!(state.opPolicy && state.opPolicy.requireQrForParking);
+      const isQrOk = !needPillarQr || (qrVerifiedSpotId === s.id);
       const hasOtherCar = (s.innerCar && !s.innerCar.isMine) || (s.outerCar && !s.outerCar.isMine);
       const html = `
         <p class="text-[13px] text-[#4E5968] leading-snug">앱 화면과 실제 주차장이 다를 때 <strong>${s.pillar} 기둥 QR 인증</strong> 후 바로 정정하거나 미등록 차량을 등록할 수 있습니다.</p>
@@ -3143,9 +3158,9 @@
     function openAdminLoginSheet() {
       const html = `
         <div class="space-y-3.5">
-          <p class="text-[13px] text-[#4E5968] leading-relaxed">관리자 PIN을 입력하면 하단에 <strong>[관리] 탭</strong>과 <strong>관리자 모드 상단 띠</strong>가 활성화됩니다. <span class="text-[#168A3E] font-bold">(기본 PIN: ${state.adminPin || '0000'})</span></p>
+          <p class="text-[13px] text-[#4E5968] leading-relaxed">임시관리자 전용 PIN 4자리를 입력하면 <strong>[관리] 탭</strong>과 입주민 승인·지도 편집 기능이 열립니다.</p>
           <form id="admin-pin-form" class="space-y-3">
-            <input id="inp-admin-pin" type="password" inputmode="numeric" value="0000" placeholder="관리자 PIN 4자리 (기본: 0000)" required
+            <input id="inp-admin-pin" type="password" inputmode="numeric" value="" placeholder="관리자 PIN 4자리 입력" required
               class="w-full h-12 px-4 rounded-[14px] bg-[#F5F6F8] text-center tracking-[0.35em] font-extrabold text-[18px] text-[#191F28] outline-none focus:ring-2 focus:ring-[#191F28]/30" />
             <div class="grid grid-cols-2 gap-2">
               <button type="button" id="sheet-close" class="t-btn rounded-[14px] bg-[#F2F4F6] text-[#4E5968] font-bold">취소</button>
@@ -3209,38 +3224,55 @@
 
 
 
+      const navEl = document.querySelector('nav');
       const main = document.getElementById('app-main');
       if (!state.deviceAuthenticated) {
+        if (navEl) navEl.style.display = 'none';
+        const isWaiting = (state.resident && state.resident.approvalStatus === 'pending');
         main.innerHTML = `
-          <div class="flex-1 overflow-y-auto bg-[#F5F6F8] px-5 py-8 flex flex-col justify-center">
-            <div class="bg-white rounded-[26px] p-6 shadow-[0_8px_30px_rgba(15,23,42,0.08)] space-y-5">
-              <div class="space-y-1.5">
-                <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EBF9F0] text-[#168A3E] border border-white/25 text-[12px] font-bold">죽전역 에일린의뜰 입주민 전용</span>
-                <h2 class="text-[22px] font-bold text-[#191F28] tracking-tight">최초 1회 입주민 인증</h2>
-                <p class="text-[13.5px] text-[#6B7684] leading-relaxed">외부인의 잘못된 정보 등록을 막기 위해 최초 1회만 확인합니다. 한 번 인증하면 이 폰에서는 다음부터 QR 스캔 시 바로 열립니다.</p>
-              </div>
-              <form id="auth-gate-form" class="space-y-3">
-                <div class="grid grid-cols-2 gap-2">
-                  <input id="gate-dong" type="text" value="${state.resident.dong}" placeholder="동 (예: 105동)" required class="h-12 px-3.5 rounded-[14px] bg-[#F5F6F8] font-semibold text-[14.5px] outline-none" />
-                  <input id="gate-ho" type="text" value="${state.resident.ho}" placeholder="호수 (예: 1402호)" required class="h-12 px-3.5 rounded-[14px] bg-[#F5F6F8] font-semibold text-[14.5px] outline-none" />
+          <div class="flex-1 overflow-y-auto bg-[#F4F7F5] px-5 py-7 flex flex-col justify-center">
+            <div class="bg-white rounded-[26px] p-6 shadow-[0_10px_30px_rgba(15,23,42,0.08)] space-y-5 border border-[#E5EAE7]">
+              <div class="flex items-center gap-2.5">
+                ${EILEEN_EMBLEM_SVG}
+                <div>
+                  <span class="inline-block text-[11.5px] font-bold text-[#168A3E]">죽전역 에일린의뜰 입주민 전용</span>
+                  <h2 class="text-[20px] font-extrabold text-[#191F28] tracking-tight leading-tight">${isWaiting ? '관리자 승인 대기 중' : '최초 1회 입주민 인증'}</h2>
                 </div>
-                <input id="gate-plate" type="text" value="${state.resident.plate}" placeholder="차량번호 (예: 123가 4829)" required class="w-full h-12 px-3.5 rounded-[14px] bg-[#F5F6F8] font-bold text-[15px] outline-none" />
-                <input id="gate-code" type="text" value="${state.complexInviteCode}" placeholder="관리사무소 인증번호 (${state.complexInviteCode})" required class="w-full h-12 px-3.5 rounded-[14px] bg-[#F5F6F8] font-semibold text-[14.5px] outline-none" />
-                <label class="flex items-center gap-2 text-[13px] text-[#4E5968] font-medium pt-0.5">
-                  <input type="checkbox" checked class="w-4 h-4 accent-[#3182F6]" /> 이 휴대폰 계속 로그인 유지 (다음부터 바로 입장)
-                </label>
-                <button type="submit" class="t-btn w-full rounded-[16px] bg-[#3182F6] text-white font-semibold">입주민 인증하고 열기</button>
-              </form>
+              </div>
+              ${isWaiting ? `
+                <div class="p-4 rounded-[18px] bg-[#FFFBEB] border border-[#F59E0B] space-y-2">
+                  <div class="text-[13.5px] font-extrabold text-[#92400E]">입주민 등록 신청이 접수되었습니다</div>
+                  <p class="text-[12.5px] text-[#78350F] leading-relaxed">임시관리자가 확인 후 승인하면 <strong>이 화면이 자동으로 열리며</strong>, 다음부터는 바로 입장됩니다.</p>
+                  <div class="pt-2 border-t border-[#FDE68A] text-[12px] font-bold text-[#191F28] space-y-0.5">
+                    <div>세대: ${state.resident.dong} ${state.resident.ho}</div>
+                    <div>차량: ${state.resident.plate}</div>
+                    <div>연락처: ${state.resident.phone || '-'}</div>
+                  </div>
+                </div>
+                <button type="button" data-action="reset-my-application"
+                  class="w-full h-11 rounded-[14px] bg-[#F2F4F6] text-[#4E5968] font-bold text-[13px]">신청 정보 다시 입력하기</button>
+              ` : `
+                <p class="text-[13px] text-[#6B7684] leading-relaxed">외부인 허위 등록을 막기 위해 최초 1회 입주민 정보를 확인합니다. 승인 후에는 QR 스캔 시 바로 열립니다.</p>
+                <form id="auth-gate-form" class="space-y-2.5">
+                  <div class="grid grid-cols-2 gap-2">
+                    <input id="gate-dong" type="text" value="${state.resident.dong}" placeholder="동 (예: 105)" required class="h-11 px-3.5 rounded-[13px] bg-[#F5F6F8] font-semibold text-[14px] outline-none" />
+                    <input id="gate-ho" type="text" value="${state.resident.ho}" placeholder="호수 (예: 903)" required class="h-11 px-3.5 rounded-[13px] bg-[#F5F6F8] font-semibold text-[14px] outline-none" />
+                  </div>
+                  <input id="gate-plate" type="text" value="${state.resident.plate}" placeholder="차량번호 (예: 123가 4829)" required class="w-full h-11 px-3.5 rounded-[13px] bg-[#F5F6F8] font-bold text-[14.5px] outline-none" />
+                  <input id="gate-phone" type="tel" value="${state.resident.phone || ''}" placeholder="휴대폰 번호 (예: 010-1234-5678)" required class="w-full h-11 px-3.5 rounded-[13px] bg-[#F5F6F8] font-semibold text-[14px] outline-none" />
+                  <input id="gate-code" type="text" value="" placeholder="단지 초대코드 입력" required class="w-full h-11 px-3.5 rounded-[13px] bg-[#F5F6F8] font-semibold text-[14px] outline-none" />
+                  <button type="submit" class="t-btn w-full rounded-[15px] bg-[#168A3E] hover:bg-[#127333] text-white font-bold shadow-sm transition">입주민 인증 신청하기</button>
+                </form>
+              `}
               <div class="pt-3 border-t border-[#ECEFF3] space-y-2">
-                <div class="text-[12px] font-semibold text-[#8B95A1] text-center">방문자 · 아직 승인 전인 미입주자이신가요?</div>
                 <div class="grid grid-cols-2 gap-2">
                   <button type="button" data-action="enter-guest-mode"
-                    class="h-11 rounded-[14px] bg-[#F4F3FF] hover:bg-[#EBE9FE] text-[#5925DC] font-bold text-[12.5px] transition">
-                    방문객 임시 이용
+                    class="h-10 rounded-[13px] bg-[#F4F3FF] hover:bg-[#EBE9FE] text-[#5925DC] font-bold text-[12px] transition">
+                    방문객 둘러보기
                   </button>
                   <button type="button" data-action="open-admin-login"
-                    class="h-11 rounded-[14px] bg-[#191F28] hover:bg-[#333D4B] text-[#FACC15] font-bold text-[12.5px] transition">
-                    관리자 모드 접속
+                    class="h-10 rounded-[13px] bg-[#191F28] hover:bg-[#333D4B] text-[#FEE500] font-bold text-[12px] transition">
+                    관리자 접속 (PIN)
                   </button>
                 </div>
               </div>
@@ -3250,6 +3282,7 @@
         if (window.lucide) lucide.createIcons();
         return;
       }
+      if (navEl) navEl.style.display = '';
       if (state.activeTab === 'map') main.innerHTML = renderMapTab();
       else if (state.activeTab === 'alert') main.innerHTML = renderAlertTab();
       else if (state.activeTab === 'profile') main.innerHTML = renderProfileTab();
@@ -3720,7 +3753,7 @@
       else if (act === 'open-spot-view') { state.sheetSubTab = 'park'; openSpotViewSheet(btn.dataset.spot); }
       else if (act === 'open-external-form') {
         const sp = state.spots.find(s => s.id === btn.dataset.spot);
-        if (sp && qrVerifiedSpotId !== sp.id) {
+        if (sp && state.opPolicy && state.opPolicy.requireQrForParking && qrVerifiedSpotId !== sp.id) {
           showToast(`현장 확인을 위해 먼저 ${sp.pillar} 기둥 QR 인증을 완료해주세요.`);
           return;
         }
@@ -3835,7 +3868,7 @@
       }
       else if (act === 'clear-ghost-slot') {
         const sp = state.spots.find(s => s.id === btn.dataset.spot);
-        if (sp && qrVerifiedSpotId !== sp.id) {
+        if (sp && state.opPolicy && state.opPolicy.requireQrForParking && qrVerifiedSpotId !== sp.id) {
           showToast(`오삭제 방지를 위해 먼저 ${sp.pillar} 기둥 QR 인증을 완료해주세요.`);
           return;
         }
@@ -4207,6 +4240,22 @@
         state.blueprintBg[state.floor] = null;
         render();
         showToast(`${state.floor} 기본 도면으로 복원했어요.`);
+      } else if (act === 'reset-my-application') {
+        state.resident.approvalStatus = 'none';
+        saveState(); render();
+      } else if (act === 'admin-load-demo') {
+        state.spots = buildInitialSpots(true);
+        if (!state.resident.plate) {
+          state.resident.dong = '105동'; state.resident.ho = '1402호'; state.resident.plate = '123가 4829';
+        }
+        saveState(); render();
+        showToast('테스트용 가상 차량 데이터를 채웠습니다. (테스트 후 전체 비우기를 눌러주세요)');
+      } else if (act === 'admin-clear-production') {
+        state.spots = buildInitialSpots(false);
+        state.alerts = [];
+        state.notifications = [];
+        saveState(); render();
+        showToast('실제 배포용 깨끗한 빈 주차장으로 초기화하고 실시간 DB에 반영했습니다.');
       } else if (act === 'admin-reset-all-cars') {
         state.spots.forEach(s => { s.innerCar = null; s.outerCar = null; });
         saveState(); render();
@@ -4219,16 +4268,42 @@
         e.preventDefault();
         const code = document.getElementById('gate-code').value.trim().toUpperCase();
         if (code !== state.complexInviteCode) {
-          showToast(`인증번호가 올바르지 않습니다. (관리사무소 코드: ${state.complexInviteCode})`);
+          showToast('단지 초대코드가 올바르지 않습니다. 관리자에게 문의해 주세요.');
           return;
         }
-        state.resident.dong = document.getElementById('gate-dong').value.trim() || state.resident.dong;
-        state.resident.ho = document.getElementById('gate-ho').value.trim() || state.resident.ho;
-        state.resident.plate = document.getElementById('gate-plate').value.trim() || state.resident.plate;
-        state.deviceAuthenticated = true;
+        const dong = formatDongInput(document.getElementById('gate-dong').value);
+        const ho = formatHoInput(document.getElementById('gate-ho').value);
+        const plate = formatKoreanPlate(document.getElementById('gate-plate').value);
+        const phone = (document.getElementById('gate-phone') || {}).value?.trim() || '';
+        if (!isValidKoreanPlate(plate)) {
+          showToast('올바른 차량번호 형식(예: 123가 4829)으로 입력해 주세요.');
+          return;
+        }
+        state.resident.dong = dong;
+        state.resident.ho = ho;
+        state.resident.plate = plate;
+        state.resident.phone = phone;
+        state.resident.inviteCode = code;
         state.userRole = 'resident';
-        saveState(); render();
-        showToast('입주민 인증 완료! 이 휴대폰은 다음부터 QR 스캔 시 바로 열립니다.');
+        // If already approved in residentRegistry, unlock immediately; otherwise queue for admin approval!
+        if ((state.residentRegistry || []).includes(plate)) {
+          state.resident.verified = true;
+          state.resident.approvalStatus = 'approved';
+          state.deviceAuthenticated = true;
+          saveState(); render();
+          showToast('승인된 입주민 차량입니다! 바로 이용하실 수 있습니다.');
+        } else {
+          state.resident.verified = false;
+          state.resident.approvalStatus = 'pending';
+          state.pendingApprovals = (state.pendingApprovals || []).filter(a => a.plate !== plate);
+          state.pendingApprovals.unshift({
+            id: 'APP-' + Date.now(),
+            dong, ho, plate, phone: phone || '미입력',
+            ledgerMatch: true, status: 'pending', testSentAt: null, confirmedAt: null
+          });
+          saveState(); render();
+          showToast('입주민 등록 신청이 전송되었어요. 관리자 승인 후 바로 열립니다.');
+        }
       } else if (e.target.id === 'map-search-form') {
         e.preventDefault();
         const q = document.getElementById('inp-map-search').value.trim();
@@ -4352,7 +4427,7 @@
           saveState(); closeSheet(); render();
           showToast('관리자 모드로 접속했어요. 하단 [관리] 탭이 열렸습니다.');
         } else {
-          showToast('관리자 PIN이 일치하지 않습니다. (기본값: 0000)');
+          showToast('관리자 PIN이 일치하지 않습니다.');
         }
       } else if (e.target.id === 'admin-meta-form') {
         e.preventDefault();
